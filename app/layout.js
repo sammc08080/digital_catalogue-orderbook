@@ -1,4 +1,5 @@
 import './globals.css';
+import { APP_VERSION } from '../lib/version';
 
 export const metadata = {
   title: 'Catalogue & Order Book | TechIngen Solutions',
@@ -13,7 +14,10 @@ export const viewport = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        {children}
+        <div className="footer app-footer">Powered by TechIngen Solutions · {APP_VERSION}</div>
+      </body>
     </html>
   );
 }
