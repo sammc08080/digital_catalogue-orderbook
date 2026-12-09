@@ -1,1 +1,3 @@
-Version 16 (Colour picker + CMYK)
+v1.0.29 - FULL project (everything from v15 to v1.0.29)
+SQL: already run (safe to run supabase/schema.sql again).
+Upload ALL files and folders exactly as they are in this folder.
