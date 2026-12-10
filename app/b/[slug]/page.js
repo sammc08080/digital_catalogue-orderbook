@@ -32,6 +32,7 @@ export default function MainCatalogue() {
   const [orderError, setOrderError] = useState('');
   const [making, setMaking] = useState(false);
   const [pdfMode, setPdfMode] = useState('full'); // 'report' | 'full'
+  const [showMrp, setShowMrp] = useState(false); // one tick for the whole order
   const [pdf, setPdf] = useState(null); // { file, url, text, mode, bytes }
   const [review, setReview] = useState(null); // order preview: { lines, saved, ref }
   const [saveState, setSaveState] = useState(''); // '' | 'saving' | 'saved' | 'error'
@@ -183,7 +184,7 @@ export default function MainCatalogue() {
       try {
         const { buildOrderPdf } = await import('../../../lib/orderPdf');
         const bytes = await buildOrderPdf({
-          brand: data.business, customer: buyer, products: review.lines, categories: data.categories, sel, mode: pdfMode,
+          brand: data.business, customer: buyer, products: review.lines, categories: data.categories, sel, mode: pdfMode, showMrp,
         });
         if (stop) return;
         const safe = (customer.name || 'customer').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
@@ -191,7 +192,7 @@ export default function MainCatalogue() {
         const file = new File([bytes], name, { type: 'application/pdf' });
         setPdf((old) => {
           if (old && old.url) URL.revokeObjectURL(old.url);
-          return { file, url: URL.createObjectURL(file), text: orderText(data.business, buyer, review.lines, data.categories, sel), mode: pdfMode, bytes };
+          return { file, url: URL.createObjectURL(file), text: orderText(data.business, buyer, review.lines, data.categories, sel, showMrp), mode: pdfMode, bytes };
         });
       } catch (e) {
         if (!stop) setShareMsg('Could not make the PDF: ' + (e.message || 'please try again'));
@@ -199,7 +200,7 @@ export default function MainCatalogue() {
       if (!stop) setMaking(false);
     })();
     return () => { stop = true; };
-  }, [review && review.lines, pdfMode]);
+  }, [review && review.lines, pdfMode, showMrp]);
 
   // Save and Share: the order is saved and locked (no more editing), then the PDF is shared
   function saveAndShare() {
@@ -239,7 +240,7 @@ export default function MainCatalogue() {
         pieces: rep.totalQty, total: rep.allPriced ? rep.grandTotal : (rep.grandTotal || null),
         items: rep.rows.map((r) => ({
           art: r.art, colour: r.colour ? (r.colour.name || '') : '', size: r.size, qty: r.qty, rate: r.rate, total: r.total,
-          amount: r.amount, gst_pct: r.gstPct, gst: r.gst,
+          amount: r.amount, gst_pct: r.gstPct, gst: r.gst, mrp: showMrp ? r.mrpText : '',
         })),
       };
       // keep a copy of the Report PDF (made separately if the customer chose Full PDF)
@@ -247,7 +248,7 @@ export default function MainCatalogue() {
         let rb = reportBytes;
         if (!rb) {
           const { buildOrderPdf } = await import('../../../lib/orderPdf');
-          rb = await buildOrderPdf({ brand: data.business, customer: buyer, products: lines, categories: data.categories, sel, mode: 'report' });
+          rb = await buildOrderPdf({ showMrp, brand: data.business, customer: buyer, products: lines, categories: data.categories, sel, mode: 'report' });
         }
         const u8 = new Uint8Array(rb);
         let bin = '';
@@ -363,20 +364,23 @@ export default function MainCatalogue() {
           )}
         </div>
       )}
+      <label className="check mrp-tick">
+        <input type="checkbox" checked={showMrp} onChange={(e) => setShowMrp(e.target.checked)} /> Show MRP
+      </label>
       {found && <p className="muted" style={{ margin: '4px 0 10px' }}>Search results for "{query}" in all categories. Clear the search box to go back.</p>}
       {error && <div className="error">{error}</div>}
 
       {loadingList ? <p className="muted center">Loading products…</p> : shown.length === 0 ? <p className="muted center">{query ? `No product found for "${query}".` : 'No products in this category yet.'}</p> : (
         <div className="grid">
           {shown.map((p) => (
-            <OrderCard key={p.id} p={p} categories={data.categories} sel={sel[p.id]} overlay={b.overlay}
+            <OrderCard key={p.id} p={p} categories={data.categories} sel={sel[p.id]} overlay={b.overlay} showMrp={showMrp}
               onChange={(s) => setSel({ ...sel, [p.id]: s })} />
           ))}
         </div>
       )}
 
       <div className="card report-card" style={{ marginTop: 18 }}>
-        <OrderReport customer={buyer} brand={b} report={liveReport || { rows: [], totalQty: 0, taxable: 0, totalGst: 0, grandTotal: 0, allPriced: true }} />
+        <OrderReport showMrp={showMrp} customer={buyer} brand={b} report={liveReport || { rows: [], totalQty: 0, taxable: 0, totalGst: 0, grandTotal: 0, allPriced: true }} />
       </div>
 
       <div className="slab-note">
@@ -391,7 +395,7 @@ export default function MainCatalogue() {
       </div>
 
       {review && (
-        <OrderPreview brand={b} buyer={buyer} items={previewItems(review.lines, sel)} categories={data.categories}
+        <OrderPreview showMrp={showMrp} brand={b} buyer={buyer} items={previewItems(review.lines, sel)} categories={data.categories}
           report={liveReport} pdfMode={pdfMode} setPdfMode={setPdfMode} making={making}
           ready={!making && !!pdf && pdf.mode === pdfMode} shareMsg={shareMsg}
           brandWaHref={brandWa && pdf ? brandWa + (brandWa.includes('?') ? '&' : '?') + 'text=' + encodeURIComponent(pdf.text) : null}
