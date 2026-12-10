@@ -3,33 +3,30 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { api, compressImage, compressBig } from '../../../../lib/client';
-import { brandSizeGroups, brandCustomSets, sizeWsp, sizeMrp } from '../../../../lib/sizes';
+import { brandSizeGroups, brandCustomSets, sizeWsp, sizeMrp, sizeParts } from '../../../../lib/sizes';
 import SizeLists from '../../../../components/SizeLists';
 import ProductCard, { ColourBox } from '../../../../components/ProductCard';
 import SearchBar, { matchArt } from '../../../../components/SearchBar';
 import GstSlabs from '../../../../components/GstSlabs';
 import CategorySets from '../../../../components/CategorySets';
-import SetEditor from '../../../../components/SetEditor';
-import { setsFrom, setsToSave, checkSets } from '../../../../lib/sets';
+import RateSetEditor from '../../../../components/RateSetEditor';
+import { setsToEditor, setsFromEditor, checkRateSets } from '../../../../lib/ratesets';
 import LogoTab from '../../../../components/LogoTab';
 import OrdersTab from '../../../../components/OrdersTab';
 import AgentsTab from '../../../../components/AgentsTab';
 
+
 function blankProduct(defaultSets) {
-  const sv = setsFrom(defaultSets);
-  sv.rows = sv.rows.map(({ orig, ...r }) => r);
-  const useMrp = sv.rows.some((x) => x.mrp !== '');
-  return { id: null, art_no: '', category_id: '', photo: undefined, photo_url: null, colours: [], use_wsp: true, use_mrp: useMrp, sizes: {}, sv, in_stock: true };
+  const sets = setsToEditor(defaultSets);
+  return { id: null, art_no: '', category_id: '', photo: undefined, photo_url: null, colours: [], use_wsp: true, use_mrp: true, sizes: {}, sets, oldSets: [], in_stock: true };
 }
 
 // ---------------- Product form ----------------
 function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onSave }) {
-  // the brand's size lists, plus any older size already on this product
+  // only Custom sets now; older Standard / Number sizes already on this product stay editable
   const groups = (() => {
-    const known = new Set(sizeGroups.flatMap((g) => g.sizes));
-    const extra = Object.keys(initial.sizes || {}).filter((z) => !known.has(z));
-    const base = sizeGroups.filter((g) => g.sizes.length);
-    return extra.length ? [...base, { name: 'Other (no longer in size list)', sizes: extra }] : base;
+    const extra = Object.keys(initial.sizes || {});
+    return extra.length ? [{ name: 'Older sizes on this product (untick to remove)', sizes: extra }] : [];
   })();
   const SIZES = groups.flatMap((g) => g.sizes);
   const [p, setP] = useState(initial);
@@ -80,13 +77,11 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
     if (p.id) return setP({ ...p, category_id });
     const cat = categories.find((c) => c.id === category_id);
     const defs = cat && Array.isArray(cat.default_sets) && cat.default_sets.length ? cat.default_sets : (albumSets || []);
-    const next = setsFrom(defs);
-    next.rows = next.rows.map(({ orig, ...r }) => r);
-    setP({ ...p, category_id, sv: next, use_mrp: p.use_mrp || next.rows.some((x) => x.mrp !== '') });
+    const next = setsToEditor(defs);
+    setP({ ...p, category_id, sets: next });
   }
 
-
-  const sv = p.sv || setsFrom([]);
+  const sets0 = p.sets || [];
 
   async function save(e) {
     e.preventDefault();
@@ -96,14 +91,11 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
     const unnamed = p.colours.findIndex((c) => c.type === 'photo' && c.img && !String(c.name || '').trim());
     if (unnamed >= 0) return setError(`Enter the colour name for colour photo ${unnamed + 1}`);
     const ticked = SIZES.filter((s) => p.sizes[s] !== undefined);
-    const sets = setsToSave(sv);
-    if (!ticked.length && !sets.length) return setError('Tick at least one size or fill a Custom set');
-    const problem = checkSets(sv, p.use_wsp);
+    const problem = checkRateSets(sets0, p.use_wsp);
     if (problem) return setError(problem);
-    if (!sv.useBase) {
-      for (const c of sets) if (p.use_wsp && c.wsp == null) return setError(`Enter the WSP for ${c.size}`);
-    }
-    for (const c of sets) if (p.use_mrp && c.mrp == null) return setError(`Enter the MRP for ${c.size}`);
+    const sets = setsFromEditor(sets0);
+    const keepOld = (p.oldSets || []).filter((x) => x.keep);
+    if (!ticked.length && !sets.length && !keepOld.length) return setError('Add at least one Custom set');
     setBusy(true);
     try {
       await onSave({
@@ -116,13 +108,13 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
         sizes: ticked.map((s) => ({
           size: s,
           wsp: p.use_wsp ? Number(p.sizes[s].wsp) : null,
-          mrp: p.use_mrp ? Number(p.sizes[s].mrp) : null,
+          mrp: p.use_mrp && p.sizes[s].mrp !== '' ? Number(p.sizes[s].mrp) : null,
         })),
-        custom: sets.map((c) => ({
-          ...c,
-          wsp: p.use_wsp ? c.wsp : null,
-          mrp: p.use_mrp ? c.mrp : null,
-        })),
+        custom: [
+          ...sets.map((c) => ({ ...c, rates: c.rates.map((r) => ({ ...r, wsp: p.use_wsp ? r.wsp : null })) })),
+          // older sets on this product are saved back exactly as they were
+          ...keepOld.map(({ keep, ...x }) => x),
+        ],
         in_stock: p.in_stock,
       });
     } catch (e2) {
@@ -180,10 +172,8 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
         <div style={{ fontSize: 14, fontWeight: 600 }}>Price</div>
         <div className="row" style={{ margin: '6px 0 12px', gap: 18 }}>
           <label className="check"><input type="checkbox" checked={p.use_wsp} onChange={(e) => setP({ ...p, use_wsp: e.target.checked })} /> WSP</label>
-          <label className="check"><input type="checkbox" checked={p.use_mrp} onChange={(e) => setP({ ...p, use_mrp: e.target.checked })} /> MRP</label>
         </div>
 
-        <div style={{ fontSize: 14, fontWeight: 600 }}>Sizes <span style={{ color: 'var(--red)' }}>*</span></div>
         {groups.map((g) => (
           <div key={g.name}>
             <div className="size-group-title">{g.name}</div>
@@ -212,8 +202,19 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
           </div>
         ))}
 
-        <div className="size-group-title">Custom</div>
-        <SetEditor value={sv} onChange={(v) => setP({ ...p, sv: v })} showWsp={p.use_wsp} showMrp={p.use_mrp} />
+        <div style={{ fontSize: 14, fontWeight: 600 }}>Sizes (Custom sets) <span style={{ color: 'var(--red)' }}>*</span></div>
+        {(p.oldSets || []).length > 0 && (
+          <div className="old-sets">
+            <div className="size-group-title">Older sets on this product (kept as they are, untick to remove)</div>
+            {p.oldSets.map((x, i) => (
+              <label className="check" key={i}>
+                <input type="checkbox" checked={x.keep} onChange={(e) => setP({ ...p, oldSets: p.oldSets.map((y, j) => (j === i ? { ...y, keep: e.target.checked } : y)) })} />
+                {x.size}{(x.pcs || 1) > 1 ? ` · ${x.pcs} pcs` : ''}{x.wsp != null ? ` · WSP ₹${x.wsp}` : ''}{x.mrp != null ? ` · MRP ₹${x.mrp}` : ''}
+              </label>
+            ))}
+          </div>
+        )}
+        <RateSetEditor value={sets0} onChange={(v) => setP({ ...p, sets: v })} showWsp={p.use_wsp} showMrp />
 
         <div style={{ marginBottom: 16 }}>
           <label className="switch">
@@ -424,14 +425,16 @@ export default function ManagePage() {
       if (s.custom) customList.push({ ...s, wsp: w, mrp: m });
       else sizes[s.size] = { wsp: w == null ? '' : String(w), mrp: m == null ? '' : String(m) };
     });
-    const sv = setsFrom(customList);
-    sv.rows = sv.rows.map(({ orig, ...r }) => r);
-    const hasW = (p.sizes || []).some((s) => sizeWsp(s, p) != null);
-    const hasM = (p.sizes || []).some((s) => sizeMrp(s, p) != null);
+    // sets with size rates are edited; older sets (Pcs / Base) stay exactly as they are
+    const sets = setsToEditor(customList.filter((x) => Array.isArray(x.rates) && x.rates.length));
+    const oldSets = customList.filter((x) => !(Array.isArray(x.rates) && x.rates.length))
+      .map(({ custom, ...x }) => ({ size: x.size, pcs: x.pcs, wsp: x.wsp ?? null, mrp: x.mrp ?? null, off: x.off ?? null, base: x.base ?? null, rel: !!x.rel, keep: true }));
+    const hasW = (p.sizes || []).some((s) => sizeParts(s, p).some((x) => x.wsp != null));
+    const hasM = true;
     setEditing({
       id: p.id, art_no: p.art_no, category_id: p.category_id || '', photo: undefined,
       photo_url: p.photo_url, colours: Array.isArray(p.colours) ? p.colours : [],
-      use_wsp: hasW || !hasM, use_mrp: hasM, sizes, sv, in_stock: p.in_stock,
+      use_wsp: hasW || !hasM, use_mrp: hasM, sizes, sets, oldSets, in_stock: p.in_stock,
     });
   }
 
