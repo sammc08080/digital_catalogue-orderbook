@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { productTitle } from './ProductCard';
-import { sizePcs } from '../lib/sizes';
+import { sizePcs, sizeParts } from '../lib/sizes';
 import { rupees, agentLine } from '../lib/client';
 
 // One card per article + colour, with the sizes and quantities chosen
@@ -14,6 +14,7 @@ export function previewItems(lines, sel) {
     const sets = Math.max(0, parseInt(s.sets, 10) || 0);
     const sizes = (p.sizes || []).filter((z) => s.sizes.includes(z.size)).map((z) => ({
       size: z.size, per: sizePcs(z), pcs: sizePcs(z) * sets,
+      mrps: sizeParts(z, p).filter((x) => x.mrp != null).map((x) => ({ size: x.size, mrp: x.mrp })),
     }));
     const colours = (p.colours || []).length ? s.colours.map((i) => ({ i, c: p.colours[i] })).filter((x) => x.c) : [{ i: null, c: null }];
     for (const { i, c } of colours) {
@@ -25,7 +26,7 @@ export function previewItems(lines, sel) {
 }
 
 export default function OrderPreview({
-  brand, buyer, items, categories, report, pdfMode, setPdfMode, making, ready, shareMsg, brandWaHref,
+  brand, buyer, items, categories, report, pdfMode, setPdfMode, making, ready, shareMsg, brandWaHref, showMrp,
   saved, saveState, onSaveShare, onRetry, onShare, onDownload, onNew, onBack,
 }) {
   useEffect(() => {
@@ -82,6 +83,9 @@ export default function OrderPreview({
                   ))}
                 </div>
                 <div className="op-qty">{x.sets} set{x.sets > 1 ? 's' : ''} · <b>{x.pcs} pcs</b></div>
+                {showMrp && x.sizes.some((z) => z.mrps.length) && (
+                  <div className="op-mrp">MRP: {x.sizes.flatMap((z) => z.mrps).map((m) => `${m.size} ₹${Number(m.mrp).toLocaleString('en-IN')}`).join(' · ')}</div>
+                )}
               </div>
             </div>
           ))}

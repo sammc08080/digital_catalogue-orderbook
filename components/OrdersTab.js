@@ -86,6 +86,8 @@ export default function OrdersTab({ slug, brandName, gstSlabs }) {
       const amount = r2(r.total / (1 + pct / 100));
       return { ...r, amount, gst_pct: pct, gst: r2(r.total - amount) };
     });
+    // the order was sent with Show MRP ticked: add an MRP column
+    const withMrp = items.some((r) => r.mrp);
     const sum = (k) => r2(items.reduce((a, r) => a + (Number(r[k]) || 0), 0));
     const net = sum('amount'); const gst = sum('gst'); const grand = sum('total'); const qty = items.reduce((a, r) => a + (r.qty || 0), 0);
     const rows = [
@@ -100,16 +102,17 @@ export default function OrdersTab({ slug, brandName, gstSlabs }) {
       ['Status', STATUS[o.status] || 'Pending'],
       ['Booked by', o.agent_name ? agentLine(agentOf(o)).replace(/^Booked by: /, '') : ''],
       [],
-      ['Sr', 'Art no', 'Colour', 'Size', 'Qty', 'Rate', 'Net value', 'GST %', 'GST', 'Total'],
+      ['Sr', 'Art no', 'Colour', 'Size', 'Qty', 'Rate', 'Net value', 'GST %', 'GST', 'Total', ...(withMrp ? ['MRP'] : [])],
     ];
     const head = rows.length - 1;
     items.forEach((r, i) => rows.push([i + 1, r.art, r.colour || '', r.size, r.qty, r.rate == null ? '' : r.rate,
-      r.amount == null ? '' : r.amount, r.gst_pct == null ? '' : r.gst_pct, r.gst == null ? '' : r.gst, r.total == null ? '' : r.total]));
+      r.amount == null ? '' : r.amount, r.gst_pct == null ? '' : r.gst_pct, r.gst == null ? '' : r.gst, r.total == null ? '' : r.total,
+      ...(withMrp ? [r.mrp || ''] : [])]));
     rows.push(['', 'Total', '', '', qty, '', net, '', gst, grand]);
     const totalRow = rows.length - 1;
     rows.push([], ['Total net value', net], ['GST', gst], ['Grand total', grand]);
     const n = rows.length;
-    const blob = makeXlsx(rows, { sheet: 'Order', widths: [16, 14, 14, 26, 7, 10, 12, 8, 10, 12], bold: [0, head, totalRow, n - 3, n - 2, n - 1] });
+    const blob = makeXlsx(rows, { sheet: 'Order', widths: [16, 14, 14, 26, 7, 10, 12, 8, 10, 12, 22], bold: [0, head, totalRow, n - 3, n - 2, n - 1] });
     saveBlob(blob, `Order-${safeName(o.store_name)}-${new Date(o.created_at).toISOString().slice(0, 10)}.xlsx`);
   }
 

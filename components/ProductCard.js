@@ -1,5 +1,5 @@
 import { rupees } from '../lib/client';
-import { sizeWsp, sizeMrp, sizePcs } from '../lib/sizes';
+import { sizeWsp, sizeMrp, sizePcs, sizeValue } from '../lib/sizes';
 
 // colour box with its name underneath (when it has one)
 export function NamedColour({ c, selected, onClick, disabled, showing }) {
@@ -24,8 +24,11 @@ export function ColourBox({ c, selected, onClick, disabled }) {
 }
 
 export function SizeBox({ s, p, selected, onClick, disabled }) {
-  const w = sizeWsp(s, p);
-  const m = sizeMrp(s, p);
+  // a set with size rates shows its set value; MRP is in the MRP table instead
+  const rated = Array.isArray(s.rates) && s.rates.length > 0;
+  const w = rated ? null : sizeWsp(s, p);
+  const m = rated ? null : sizeMrp(s, p);
+  const v = rated ? sizeValue(s, p) : null;
   return (
     <button type="button" className={'size-box' + (selected ? ' sel' : '')} onClick={onClick}
       disabled={disabled} aria-pressed={!!selected}>
@@ -33,6 +36,7 @@ export function SizeBox({ s, p, selected, onClick, disabled }) {
       <span className="sz">{s.size}</span>
       {sizePcs(s) > 1 && <span className="pr">{sizePcs(s)} pcs</span>}
       {w != null && <span className="pr">WSP {rupees(w)}</span>}
+      {v != null && <span className="pr">WSP {rupees(v)}/set</span>}
       {m != null && <span className="pr">MRP {rupees(m)}</span>}
     </button>
   );

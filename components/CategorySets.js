@@ -2,12 +2,12 @@
 
 import { useState } from 'react';
 import { api } from '../lib/client';
-import { setsFrom, setsToSave, setChanges, checkSets } from '../lib/sets';
-import SetEditor from './SetEditor';
+import { setsToEditor, setsFromEditor, checkRateSets } from '../lib/ratesets';
+import RateSetEditor from './RateSetEditor';
 
-// Categories tab > Default sets for one category (Pcs, base rate with ± ₹, WSP, MRP)
+// Categories tab > Default sets for one category (set name, then sizes with WSP / MRP)
 export default function CategorySets({ slug, category, products, onSaved, onClose }) {
-  const [sv, setSv] = useState(() => setsFrom(category.default_sets));
+  const [sv, setSv] = useState(() => setsToEditor(category.default_sets));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
@@ -16,16 +16,16 @@ export default function CategorySets({ slug, category, products, onSaved, onClos
   async function applyAll() {
     setError('');
     setMsg('');
-    const problem = checkSets(sv, false);
+    const problem = checkRateSets(sv, false);
     if (problem) return setError(problem);
     const n = products.filter((p) => p.category_id === category.id).length;
-    if (!window.confirm(`Reset the Custom sets of all ${n} product(s) in "${category.name}" to these defaults (names, Pcs, rates)? Normal sizes are not touched.`)) return;
+    if (!window.confirm(`Reset the Custom sets of all ${n} product(s) in "${category.name}" to these defaults (set names, sizes and rates)? A size left without WSP keeps the product's own rate.`)) return;
     setBusy(true);
     try {
-      await api('/api/business', { action: 'saveCategorySets', slug, id: category.id, sets: setsToSave(sv), changes: [] });
+      await api('/api/business', { action: 'saveCategorySets', slug, id: category.id, sets: setsFromEditor(sv), changes: [] });
       const d = await api('/api/business', { action: 'applyDefaults', slug, scope: 'category', id: category.id });
       const saved = (d.categories || []).find((c) => c.id === category.id);
-      setSv(setsFrom(saved ? saved.default_sets : []));
+      setSv(setsToEditor(saved ? saved.default_sets : []));
       onSaved(d);
       setMsg(`Saved and applied to ${d.updated || 0} product(s).`);
     } catch (e) {
@@ -37,26 +37,18 @@ export default function CategorySets({ slug, category, products, onSaved, onClos
   async function save() {
     setError('');
     setMsg('');
-    const problem = checkSets(sv, false);
+    const problem = checkRateSets(sv, false);
     if (problem) return setError(problem);
-    const list = setsToSave(sv);
-    const changes = setChanges(sv);
-    const inCat = products.filter((p) => p.category_id === category.id);
-    const hit = (pr, name) => (pr.sizes || []).some((z) => z.custom && String(z.size).toUpperCase() === name.toUpperCase());
-    const affected = inCat.filter((pr) => changes.some((c) => hit(pr, c.from))).length;
-    if (affected > 0) {
-      const what = changes.map((c) => (c.from !== c.to ? `"${c.from}" → "${c.to}"` : `"${c.from}"`)).join(', ');
-      if (!window.confirm(`This will also update ${what} in ${affected} product${affected === 1 ? '' : 's'} in "${category.name}". OK?`)) return;
-    }
+    const list = setsFromEditor(sv);
     setBusy(true);
     try {
       const d = await api('/api/business', {
-        action: 'saveCategorySets', slug, id: category.id, sets: list, changes: affected > 0 ? changes : [],
+        action: 'saveCategorySets', slug, id: category.id, sets: list, changes: [],
       });
       const saved = (d.categories || []).find((c) => c.id === category.id);
-      setSv(setsFrom(saved ? saved.default_sets : []));
+      setSv(setsToEditor(saved ? saved.default_sets : []));
       onSaved(d);
-      setMsg(affected > 0 ? `Saved. ${d.updated || 0} product(s) updated.` : 'Saved.');
+      setMsg('Saved. Use "Apply to all products in this category" to update existing products.');
     } catch (e) {
       setError(e.message);
     }
@@ -71,7 +63,7 @@ export default function CategorySets({ slug, category, products, onSaved, onClos
       </p>
       {error && <div className="error">{error}</div>}
       {msg && <div className="ok" style={{ wordBreak: 'normal' }}>{msg}</div>}
-      <SetEditor value={sv} onChange={(v) => { setMsg(''); setSv(v); }} baseHint />
+      <RateSetEditor value={sv} onChange={(v) => { setMsg(''); setSv(v); }} wspOptional />
       <div className="row">
         <button type="button" className="btn" style={{ flex: 1 }} onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
         <button type="button" className="btn blue" style={{ flex: 1 }} onClick={onClose} disabled={busy}>Close</button>

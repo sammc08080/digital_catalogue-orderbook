@@ -1,5 +1,6 @@
 
 import { agentLine } from '../lib/client';
+import { mrpList } from '../lib/order';
 
 function Swatch({ c }) {
   if (!c) return <span className="muted">-</span>;
@@ -54,7 +55,8 @@ export function OrderFormHead({ customer, brand }) {
 }
 
 // Consolidated report shown at the bottom of the catalogue
-export default function OrderReport({ customer, brand, report }) {
+export default function OrderReport({ customer, brand, report, showMrp }) {
+  const mrps = showMrp && report ? mrpList(report.rows) : [];
   return (
     <div>
       <OrderFormHead customer={customer} brand={brand} />
@@ -108,6 +110,16 @@ export default function OrderReport({ customer, brand, report }) {
         Rate = WSP per piece, before GST.
         {report.allPriced ? '' : ' * Items without WSP are not included.'}
       </div>
+      {mrps.length > 0 && (
+        <table className="mrp-table" style={{ marginTop: 12 }}>
+          <thead><tr><th>Art no</th><th>Size</th><th>MRP ₹</th></tr></thead>
+          <tbody>
+            {mrps.map((m, i) => (
+              <tr key={i}><td>{i === 0 || mrps[i - 1].art !== m.art ? m.art : ''}</td><td>{m.size}</td><td>{Number(m.mrp).toLocaleString('en-IN')}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       </>
       )}
     </div>

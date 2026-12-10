@@ -5,14 +5,19 @@ import { lineQty } from '../lib/order';
 import { useState } from 'react';
 import { OverlayLogo } from './OverlayEditor';
 import PhotoPreview, { previewPhotos } from './PhotoPreview';
+import { sizeParts } from '../lib/sizes';
+import { rupees } from '../lib/client';
 
 // Product in the main catalogue: tick the image box first, then colours, sizes and sets
-export default function OrderCard({ p, categories, sel, onChange, overlay }) {
+export default function OrderCard({ p, categories, sel, onChange, overlay, showMrp }) {
   const s = sel || { on: false, colours: [], sizes: [], sets: '1' };
   const on = s.on && p.in_stock;
   const colours = p.colours || [];
   const q = lineQty(p, s);
   const [preview, setPreview] = useState(false);
+  // Show MRP ticked (one tick for the whole order): MRP table with every size, if any MRP is filled
+  const allParts = (p.sizes || []).flatMap((z) => sizeParts(z, p));
+  const mrpRows = showMrp && allParts.some((x) => x.mrp != null) ? allParts : [];
   const photos = previewPhotos(p);
   // the colour shown in the big image: the 1st colour by default, selected or not
   const [shown, setShown] = useState(0);
@@ -50,6 +55,20 @@ export default function OrderCard({ p, categories, sel, onChange, overlay }) {
       )}
       <div className="body">
         <div className="art">{productTitle(p, categories)}</div>
+        {mrpRows.length > 0 && (
+          <table className="mrp-table">
+            <thead><tr><th>Art no</th><th>Size</th><th>MRP ₹</th></tr></thead>
+            <tbody>
+              {mrpRows.map((r, i) => (
+                <tr key={i}>
+                  <td>{i === 0 ? p.art_no : ''}</td>
+                  <td>{r.size}</td>
+                  <td className={r.mrp == null ? 'none' : ''}>{r.mrp == null ? '—' : rupees(r.mrp)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
         {!p.in_stock && <div><span className="badge-out">Out of stock</span></div>}
 
         <div className={'options' + (on ? '' : ' locked')}>
