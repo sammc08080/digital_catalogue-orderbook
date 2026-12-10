@@ -3,6 +3,7 @@ import {
   checkPassword, uploadDataUrl, removeByUrl, cleanSizes, cleanSizeGroups,
   companyFromReq, brandRow, checkPin, hashPassword, cleanSets, applySetChanges, cleanPcs, cleanBase, cleanOverlay,
   agentCookieName, agentToken, agentFromReq, agentCookieOpts, pinBlocked, pinFailed, pinCleared, newAgentPin, isOurFile,
+  cleanRates, rateSetFields,
 } from '../../../lib/server';
 import { brandSizes } from '../../../lib/sizes';
 
@@ -150,7 +151,7 @@ export async function POST(req) {
       const items = (Array.isArray(o.items) ? o.items : []).slice(0, 500).map((r) => ({
         art: t(r.art, 80), colour: t(r.colour, 60), size: t(r.size, 200),
         qty: Math.max(0, parseInt(r.qty, 10) || 0), rate: num(r.rate), total: num(r.total),
-        amount: num(r.amount), gst_pct: num(r.gst_pct), gst: num(r.gst),
+        amount: num(r.amount), gst_pct: num(r.gst_pct), gst: num(r.gst), mrp: t(r.mrp, 200) || undefined,
       }));
       if (!items.length) return fail('Empty order');
       const row = {
@@ -373,6 +374,8 @@ export async function POST(req) {
         if (name.length > 30) return fail(`"${name}" is too long (max 30 letters)`);
         if (seen.has(name.toUpperCase())) return fail(`"${name}" is listed twice`);
         seen.add(name.toUpperCase());
+        const rates = cleanRates(c.rates, name, use_wsp);
+        if (rates) { sizes.push({ size: name, custom: true, ...rateSetFields(rates) }); continue; }
         const one = cleanSizes([{ size: name, wsp: c.wsp, mrp: c.mrp }], use_wsp, use_mrp, [name])[0];
         sizes.push({ ...one, custom: true, pcs: cleanPcs(c.pcs, name), ...cleanBase(c) });
       }
@@ -509,16 +512,27 @@ export async function POST(req) {
         // a product keeps its own Base when the default ± pattern has no Base
         const own = (Array.isArray(pr.sizes) ? pr.sizes : []).find((z) => z.custom && z.base != null);
         const ownBase = own ? Number(own.base) : null;
+        const mine = (Array.isArray(pr.sizes) ? pr.sizes : []).filter((z) => z.custom);
         const custom = defs
           .filter((d) => d && d.size && !taken.has(String(d.size).toUpperCase()))
           .map((d) => {
+            if (Array.isArray(d.rates) && d.rates.length) {
+              // a size the defaults leave without WSP keeps this product's own rate for it
+              const same = mine.find((z) => String(z.size).toUpperCase() === String(d.size).toUpperCase());
+              const own = (z) => (same && Array.isArray(same.rates) ? same.rates.find((r) => String(r.size).toUpperCase() === String(z).toUpperCase()) : null);
+              const rates = d.rates.map((r) => {
+                const o = own(r.size);
+                return { size: r.size, wsp: r.wsp != null ? r.wsp : (o ? o.wsp : null), mrp: r.mrp != null ? r.mrp : (o ? o.mrp : null) };
+              });
+              return { size: d.size, custom: true, ...rateSetFields(rates) };
+            }
             const rel = !!d.rel || d.base != null;
             const base = d.base != null ? Number(d.base) : (rel ? ownBase : null);
             const off = d.off != null ? Number(d.off) : 0;
             const wsp = rel ? (base != null ? Math.round((base + off) * 100) / 100 : null) : (d.wsp ?? null);
             return { size: d.size, pcs: d.pcs || 1, wsp, mrp: d.mrp ?? null, off: rel ? off : null, base: rel ? base : null, rel, custom: true };
           });
-        const use_mrp = !!pr.use_mrp || custom.some((x) => x.mrp != null);
+        const use_mrp = !!pr.use_mrp || custom.some((x) => x.mrp != null || (Array.isArray(x.rates) && x.rates.some((r) => r.mrp != null)));
         const { error: ue } = await db().from('cob_products').update({ sizes: [...normal, ...custom], use_mrp }).eq('id', pr.id);
         if (ue) throw ue;
         updated += 1;
