@@ -6,42 +6,139 @@ import BrandHeader from '../../../components/BrandHeader';
 import OrderCard from '../../../components/OrderCard';
 import { checkOrder, lineQty, orderText, orderRows } from '../../../lib/order';
 import OrderReport from '../../../components/OrderReport';
-import SearchBar, { matchArt } from '../../../components/SearchBar';
+import SearchBar from '../../../components/SearchBar';
 import { slabLines } from '../../../lib/gst';
 import { whatsappLink } from '../../../lib/social';
+import { APP_VERSION } from '../../../lib/version';
+import { api } from '../../../lib/client';
+import OrderPreview, { previewItems } from '../../../components/OrderPreview';
 
 const EMPTY_CUSTOMER = { name: '', contact_person: '', phone: '', gst: '', address: '', note: '' };
 
 export default function MainCatalogue() {
   const { slug } = useParams();
-  const [data, setData] = useState(null);
+  const [info, setInfo] = useState(null); // { business, agent, categories, others, locked }
+  const [known, setKnown] = useState({}); // every product loaded so far (selections stay when switching category)
+  const [lists, setLists] = useState({}); // product ids per category
+  const [loadingList, setLoadingList] = useState(false);
   const [error, setError] = useState('');
   const [customer, setCustomer] = useState(EMPTY_CUSTOMER);
   const custRef = useRef(null);
   const [custError, setCustError] = useState('');
-  const [cat, setCat] = useState('all');
+  const [cat, setCat] = useState(null);
   const [query, setQuery] = useState('');
+  const [found, setFound] = useState(null); // search results: product ids from all categories
   const [sel, setSel] = useState({});
   const [orderError, setOrderError] = useState('');
   const [making, setMaking] = useState(false);
   const [pdfMode, setPdfMode] = useState('full'); // 'report' | 'full'
-  const [pdf, setPdf] = useState(null); // { file, url, text }
+  const [pdf, setPdf] = useState(null); // { file, url, text, mode, bytes }
+  const [review, setReview] = useState(null); // order preview: { lines, saved, ref }
+  const [saveState, setSaveState] = useState(''); // '' | 'saving' | 'saved' | 'error'
   const [shareMsg, setShareMsg] = useState('');
+  const [pin, setPin] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [pinBusy, setPinBusy] = useState(false);
 
-  useEffect(() => {
-    fetch(`/api/business?slug=${encodeURIComponent(slug)}`)
-      .then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.error || 'Could not load the catalogue');
-        setData(d);
-      })
-      .catch((e) => setError(e.message));
-  }, [slug]);
+  async function fetchCat(params) {
+    const r = await fetch(`/api/business?slug=${encodeURIComponent(slug)}${params || ''}`);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'Could not load the catalogue');
+    return d;
+  }
+
+  function addProducts(products) {
+    setKnown((k) => {
+      const n = { ...k };
+      for (const p of products) n[p.id] = p;
+      return n;
+    });
+    return products.map((p) => p.id);
+  }
+
+  // first visit: brand + first category (or the PIN box when locked)
+  async function start() {
+    setError('');
+    try {
+      const d = await fetchCat('');
+      setInfo({ business: d.business, agent: d.agent || null, categories: d.categories || [], others: d.others || 0, locked: !!d.locked });
+      if (d.locked) return;
+      const ids = addProducts(d.products || []);
+      const key = d.cat || 'all';
+      setLists({ [key]: ids });
+      setCat(key);
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+  useEffect(() => { start(); }, [slug]);
+
+  async function openCat(key) {
+    setCat(key);
+    if (lists[key]) return;
+    setLoadingList(true);
+    try {
+      const d = await fetchCat('&cat=' + encodeURIComponent(key));
+      if (d.locked) return start();
+      const ids = addProducts(d.products || []);
+      setLists((l) => ({ ...l, [key]: ids }));
+    } catch (e) {
+      setError(e.message);
+    }
+    setLoadingList(false);
+  }
+
+  async function search(q) {
+    setQuery(q);
+    if (!q) return setFound(null);
+    setLoadingList(true);
+    try {
+      const d = await fetchCat('&q=' + encodeURIComponent(q));
+      if (d.locked) return start();
+      setFound(addProducts(d.products || []));
+    } catch (e) {
+      setError(e.message);
+    }
+    setLoadingList(false);
+  }
+
+  async function enterPin(e) {
+    e.preventDefault();
+    setPinError('');
+    if (!/^\d{4}$/.test(pin)) return setPinError('Enter your 4-digit PIN');
+    setPinBusy(true);
+    try {
+      await api('/api/business', { action: 'agentLogin', slug, pin });
+      setPin('');
+      setInfo(null);
+      setKnown({});
+      setLists({});
+      await start();
+    } catch (e2) {
+      setPinError(e2.message);
+    }
+    setPinBusy(false);
+  }
+
+  async function changeAgent() {
+    if (!window.confirm('Use a different PIN on this phone?')) return;
+    try { await api('/api/business', { action: 'agentLogout', slug }); } catch (e) { /* ignore */ }
+    setSel({});
+    setKnown({});
+    setLists({});
+    setFound(null);
+    setInfo((i) => ({ ...i, locked: true, agent: null }));
+  }
+
+  // everything the order needs, in the shape the order / PDF helpers expect
+  const data = useMemo(() => (info && !info.locked
+    ? { business: info.business, categories: info.categories, products: Object.values(known) } : null), [info, known]);
+  const buyer = useMemo(() => ({ ...customer, agent: info && info.agent }), [customer, info]);
 
   const shown = useMemo(() => {
-    if (!data) return [];
-    return data.products.filter((p) => (cat === 'all' || p.category_id === cat) && matchArt(p, query));
-  }, [data, cat, query]);
+    const ids = found || lists[cat] || [];
+    return ids.map((id) => known[id]).filter(Boolean);
+  }, [found, lists, cat, known]);
 
   // live consolidated report for the bottom of the catalogue
   const liveReport = useMemo(() => {
@@ -61,7 +158,8 @@ export default function MainCatalogue() {
     return { count, pcs };
   }, [data, sel]);
 
-  async function sendOrder() {
+  // Send order: check the order, then open the preview (the PDF is made in the background)
+  function sendOrder() {
     setOrderError('');
     if (!customer.name.trim() || !customer.phone.trim()) {
       setCustError('Please fill in store name and contact number.');
@@ -72,22 +170,98 @@ export default function MainCatalogue() {
     setCustError('');
     const chk = checkOrder(data.products, sel);
     if (chk.error) return setOrderError(chk.error);
-    setMaking(true);
+    setShareMsg('');
+    setReview({ lines: chk.lines, saved: false });
+  }
+
+  // make the chosen PDF whenever the preview opens or Report / Full is changed
+  useEffect(() => {
+    if (!review) return undefined;
+    let stop = false;
+    (async () => {
+      setMaking(true);
+      try {
+        const { buildOrderPdf } = await import('../../../lib/orderPdf');
+        const bytes = await buildOrderPdf({
+          brand: data.business, customer: buyer, products: review.lines, categories: data.categories, sel, mode: pdfMode,
+        });
+        if (stop) return;
+        const safe = (customer.name || 'customer').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
+        const name = `Order-${pdfMode === 'report' ? 'Report' : 'Full'}-${safe}-${new Date().toISOString().slice(0, 10)}.pdf`;
+        const file = new File([bytes], name, { type: 'application/pdf' });
+        setPdf((old) => {
+          if (old && old.url) URL.revokeObjectURL(old.url);
+          return { file, url: URL.createObjectURL(file), text: orderText(data.business, buyer, review.lines, data.categories, sel), mode: pdfMode, bytes };
+        });
+      } catch (e) {
+        if (!stop) setShareMsg('Could not make the PDF: ' + (e.message || 'please try again'));
+      }
+      if (!stop) setMaking(false);
+    })();
+    return () => { stop = true; };
+  }, [review && review.lines, pdfMode]);
+
+  // Save and Share: the order is saved and locked (no more editing), then the PDF is shared
+  function saveAndShare() {
+    if (!review || review.saved || !pdf || making) return;
+    const ref = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    const locked = { ...review, saved: true, ref };
+    setReview(locked);
+    storeOrder(locked);
+    sharePdf();
+  }
+
+  async function storeOrder(r) {
+    setSaveState('saving');
+    const ok = await saveOrder(r.lines, pdf.mode === 'report' ? pdf.bytes : null, r.ref);
+    setSaveState(ok ? 'saved' : 'error');
+  }
+
+  // New order: clear everything for the next order
+  function newOrder() {
+    setReview(null);
+    setSaveState('');
+    setSel({});
+    setCustomer(EMPTY_CUSTOMER);
+    setShareMsg('');
+    setPdf((old) => { if (old && old.url) URL.revokeObjectURL(old.url); return null; });
+    window.scrollTo(0, 0);
+  }
+
+  // quietly keeps a copy of the order for the brand's Orders list (customer is not asked)
+  async function saveOrder(lines, reportBytes, ref) {
     try {
-      const { buildOrderPdf } = await import('../../../lib/orderPdf');
-      const bytes = await buildOrderPdf({
-        brand: data.business, customer, products: chk.lines, categories: data.categories, sel, mode: pdfMode,
+      const rep = orderRows(lines, sel, data.categories, data.business.gst_slabs);
+      const order = {
+        ref,
+        store_name: customer.name, contact_person: customer.contact_person, contact_number: customer.phone,
+        gst_number: customer.gst, address: customer.address, note: customer.note,
+        pieces: rep.totalQty, total: rep.allPriced ? rep.grandTotal : (rep.grandTotal || null),
+        items: rep.rows.map((r) => ({
+          art: r.art, colour: r.colour ? (r.colour.name || '') : '', size: r.size, qty: r.qty, rate: r.rate, total: r.total,
+          amount: r.amount, gst_pct: r.gstPct, gst: r.gst,
+        })),
+      };
+      // keep a copy of the Report PDF (made separately if the customer chose Full PDF)
+      try {
+        let rb = reportBytes;
+        if (!rb) {
+          const { buildOrderPdf } = await import('../../../lib/orderPdf');
+          rb = await buildOrderPdf({ brand: data.business, customer: buyer, products: lines, categories: data.categories, sel, mode: 'report' });
+        }
+        const u8 = new Uint8Array(rb);
+        let bin = '';
+        for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+        order.pdf = 'data:application/pdf;base64,' + btoa(bin);
+      } catch (e) { /* save the order without the PDF */ }
+      const r = await fetch('/api/business', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'placeOrder', slug, order }),
       });
-      const safe = (customer.name || 'customer').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
-      const name = `Order-${pdfMode === 'report' ? 'Report' : 'Full'}-${safe}-${new Date().toISOString().slice(0, 10)}.pdf`;
-      const file = new File([bytes], name, { type: 'application/pdf' });
-      if (pdf && pdf.url) URL.revokeObjectURL(pdf.url);
-      setPdf({ file, url: URL.createObjectURL(file), text: orderText(data.business, customer, chk.lines, data.categories, sel) });
-      setShareMsg('');
+      return r.ok;
     } catch (e) {
-      setOrderError('Could not make the PDF: ' + (e.message || 'please try again'));
+      return false;
     }
-    setMaking(false);
   }
 
   async function sharePdf() {
@@ -114,18 +288,45 @@ export default function MainCatalogue() {
     a.remove();
   }
 
-  if (error) return <main className="wrap"><div className="error">{error}</div></main>;
-  if (!data) return <main className="wrap"><p className="muted center">Loading catalogue…</p></main>;
+  if (error && !info) return <main className="wrap"><div className="error">{error}</div></main>;
+  if (!info) return <main className="wrap"><p className="muted center">Loading catalogue…</p></main>;
 
-  const b = data.business;
+  const b = info.business;
+
+  // locked: only the brand card and the agent PIN box
+  if (info.locked) {
+    return (
+      <main className="wrap">
+        <BrandHeader b={b} />
+        <div className="cat-version">Powered by TechIngen Solutions · {APP_VERSION}</div>
+        <form className="card pin-card" onSubmit={enterPin}>
+          <h3>Enter your PIN</h3>
+          <p className="muted" style={{ margin: 0 }}>Enter the 4-digit PIN given by {b.name} to open the catalogue.</p>
+          {pinError && <div className="error" style={{ marginTop: 10 }}>{pinError}</div>}
+          <input type="password" inputMode="numeric" autoComplete="off" maxLength={4} value={pin} aria-label="4-digit PIN"
+            onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))} />
+          <button className="btn full" disabled={pinBusy}>{pinBusy ? 'Checking…' : 'Open catalogue'}</button>
+        </form>
+      </main>
+    );
+  }
+
   const setC = (k) => (e) => setCustomer({ ...customer, [k]: e.target.value });
 
   const brandWa = whatsappLink(b.whatsapp);
 
   // One page: Brand Page first, then customer details, catalogue, and Send order at the end
   return (
-    <main className="wrap" style={{ paddingBottom: 110 }}>
+    <main className="wrap" style={{ paddingBottom: 10 }}>
       <BrandHeader b={b} />
+      <div className="cat-version">Powered by TechIngen Solutions · {APP_VERSION}</div>
+      {info.agent && (
+        <div className="agent-bar">
+          <span>{info.agent.company ? <>Booking as <b>Company</b> (admin login)</>
+            : <>Booking agent: <b>{info.agent.name}</b>{info.agent.area ? ` (${info.agent.area})` : ''}{info.agent.phone ? ` · ${info.agent.phone}` : ''}</>}</span>
+          {!info.agent.company && <button type="button" onClick={changeAgent}>Change</button>}
+        </div>
+      )}
 
       <div className="card" ref={custRef}>
         <h3>Buyer details</h3>
@@ -150,70 +351,53 @@ export default function MainCatalogue() {
         </label>
       </div>
 
-      <SearchBar onSearch={setQuery} />
+      <SearchBar onSearch={search} />
 
-      {data.categories.length > 0 && (
+      {!found && info.categories.length > 0 && (
         <div className="chips">
-          <button className={'chip' + (cat === 'all' ? ' active' : '')} onClick={() => setCat('all')}>All</button>
-          {data.categories.map((c) => (
-            <button key={c.id} className={'chip' + (cat === c.id ? ' active' : '')} onClick={() => setCat(c.id)}>{c.name}</button>
+          {info.categories.map((c) => (
+            <button key={c.id} className={'chip' + (cat === c.id ? ' active' : '')} onClick={() => openCat(c.id)}>{c.name}</button>
           ))}
+          {info.others > 0 && (
+            <button className={'chip' + (cat === 'others' ? ' active' : '')} onClick={() => openCat('others')}>Others</button>
+          )}
         </div>
       )}
+      {found && <p className="muted" style={{ margin: '4px 0 10px' }}>Search results for "{query}" in all categories. Clear the search box to go back.</p>}
+      {error && <div className="error">{error}</div>}
 
-      {shown.length === 0 ? <p className="muted center">{query ? `No product found for "${query}".` : 'No products yet.'}</p> : (
+      {loadingList ? <p className="muted center">Loading products…</p> : shown.length === 0 ? <p className="muted center">{query ? `No product found for "${query}".` : 'No products in this category yet.'}</p> : (
         <div className="grid">
           {shown.map((p) => (
-            <OrderCard key={p.id} p={p} categories={data.categories} sel={sel[p.id]}
+            <OrderCard key={p.id} p={p} categories={data.categories} sel={sel[p.id]} overlay={b.overlay}
               onChange={(s) => setSel({ ...sel, [p.id]: s })} />
           ))}
         </div>
       )}
 
       <div className="card report-card" style={{ marginTop: 18 }}>
-        <OrderReport customer={customer} brand={b} report={liveReport || { rows: [], totalQty: 0, taxable: 0, totalGst: 0, grandTotal: 0, allPriced: true }} />
+        <OrderReport customer={buyer} brand={b} report={liveReport || { rows: [], totalQty: 0, taxable: 0, totalGst: 0, grandTotal: 0, allPriced: true }} />
       </div>
 
       <div className="slab-note">
         {slabLines(b.gst_slabs).map((l, i) => <div key={i}>{l}</div>)}
       </div>
 
-      <div className="pdf-choice">
-        {[['report', 'Report PDF', 'Order summary table only'], ['full', 'Full PDF', 'With product images + summary']].map(([k, label, hint]) => (
-          <button type="button" key={k} className={'pdf-box' + (pdfMode === k ? ' on' : '')} onClick={() => setPdfMode(k)} aria-pressed={pdfMode === k}>
-            <span className="pdf-tick">{pdfMode === k ? '✓' : ''}</span>
-            <span className="pdf-label">{label}</span>
-            <span className="pdf-hint">{hint}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="footer">Powered by TechIngen Solutions</div>
-
       <div className="order-bar">
         {orderError && <div className="error" style={{ marginBottom: 8 }}>{orderError}</div>}
-        <button className="btn full" onClick={sendOrder} disabled={making}>
-          {making ? 'Making PDF…' : `Send order${totals.count ? ` · ${totals.count} item${totals.count > 1 ? 's' : ''} · ${totals.pcs} pcs` : ''}`}
+        <button className="btn full" onClick={sendOrder}>
+          {`Next${totals.count ? ` · ${totals.count} item${totals.count > 1 ? 's' : ''} · ${totals.pcs} pcs` : ''}`}
         </button>
       </div>
 
-      {pdf && (
-        <div className="overlay">
-          <div className="card center">
-            <h2>{pdfMode === 'report' ? 'Report PDF' : 'Full PDF'} ready</h2>
-            <p className="muted">Share the PDF on WhatsApp to {b.name}, then share again to the customer.</p>
-            {shareMsg && <div className="ok">{shareMsg}</div>}
-            <button className="btn full" onClick={sharePdf} style={{ marginBottom: 10 }}>Share PDF on WhatsApp</button>
-            {brandWa && (
-              <a className="btn full mint" style={{ marginBottom: 10 }} target="_blank" rel="noreferrer"
-                href={brandWa + (brandWa.includes('?') ? '&' : '?') + 'text=' + encodeURIComponent(pdf.text)}>
-                Send order to {b.name} WhatsApp
-              </a>
-            )}
-            <button className="btn full mint" onClick={downloadPdf} style={{ marginBottom: 10 }}>Download PDF</button>
-            <button className="btn full blue" onClick={() => setPdf(null)}>Close</button>
-          </div>
-        </div>
+      {review && (
+        <OrderPreview brand={b} buyer={buyer} items={previewItems(review.lines, sel)} categories={data.categories}
+          report={liveReport} pdfMode={pdfMode} setPdfMode={setPdfMode} making={making}
+          ready={!making && !!pdf && pdf.mode === pdfMode} shareMsg={shareMsg}
+          brandWaHref={brandWa && pdf ? brandWa + (brandWa.includes('?') ? '&' : '?') + 'text=' + encodeURIComponent(pdf.text) : null}
+          saved={review.saved} saveState={saveState} onSaveShare={saveAndShare} onRetry={() => storeOrder(review)}
+          onShare={sharePdf} onDownload={downloadPdf} onNew={newOrder}
+          onBack={() => setReview(null)} />
       )}
     </main>
   );

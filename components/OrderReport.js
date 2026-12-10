@@ -1,4 +1,6 @@
 
+import { agentLine } from '../lib/client';
+
 function Swatch({ c }) {
   if (!c) return <span className="muted">-</span>;
   const style = c.type === 'photo' ? { backgroundImage: `url("${c.value}")` } : { backgroundColor: c.value };
@@ -46,6 +48,7 @@ export function OrderFormHead({ customer, brand }) {
         </div>
       </div>
       {customer.note && <div className="of-note"><b>Note:</b> {customer.note}</div>}
+      {customer.agent && <div className="of-note of-agent"><b>{agentLine(customer.agent)}</b></div>}
     </div>
   );
 }

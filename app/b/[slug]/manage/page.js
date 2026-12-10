@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { api, compressImage } from '../../../../lib/client';
+import { api, compressImage, compressBig } from '../../../../lib/client';
 import { brandSizeGroups, brandCustomSets, sizeWsp, sizeMrp } from '../../../../lib/sizes';
 import SizeLists from '../../../../components/SizeLists';
 import ProductCard, { ColourBox } from '../../../../components/ProductCard';
@@ -11,7 +11,9 @@ import GstSlabs from '../../../../components/GstSlabs';
 import CategorySets from '../../../../components/CategorySets';
 import SetEditor from '../../../../components/SetEditor';
 import { setsFrom, setsToSave, checkSets } from '../../../../lib/sets';
-import { cmykToHex, cmykLabel, hexToCmyk } from '../../../../lib/cmyk';
+import LogoTab from '../../../../components/LogoTab';
+import OrdersTab from '../../../../components/OrdersTab';
+import AgentsTab from '../../../../components/AgentsTab';
 
 function blankProduct(defaultSets) {
   const sv = setsFrom(defaultSets);
@@ -31,42 +33,30 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
   })();
   const SIZES = groups.flatMap((g) => g.sizes);
   const [p, setP] = useState(initial);
-  const [cmyk, setCmyk] = useState({ c: '0', m: '0', y: '0', k: '0' });
-  const swatch = cmykToHex(cmyk.c, cmyk.m, cmyk.y, cmyk.k);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const preview = typeof p.photo === 'string' ? p.photo : p.photo === null ? null : p.photo_url;
-
-  async function pickPhoto(e) {
-    const f = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!f) return;
-    try {
-      const data = await compressImage(f);
-      setP((cur) => ({ ...cur, photo: data }));
-    } catch (e2) {
-      setError(e2.message);
-    }
-  }
-
+  // one photo per colour: small thumbnail + catalogue photo + sharp copy for the Preview button
+  const [adding, setAdding] = useState(false);
   async function addColourPhoto(e) {
-    const f = e.target.files && e.target.files[0];
+    const files = Array.from((e.target.files) || []);
     e.target.value = '';
-    if (!f) return;
+    if (!files.length) return;
+    setAdding(true);
     try {
-      const data = await compressImage(f, 200, 0.85);
-      setP((cur) => ({ ...cur, colours: [...cur.colours, { type: 'photo', value: data }] }));
+      for (const f of files) {
+        const value = await compressImage(f, 200, 0.85);
+        const img = await compressImage(f);
+        const big = await compressBig(f);
+        setP((cur) => ({ ...cur, colours: [...cur.colours, { type: 'photo', value, img, big, name: '' }] }));
+      }
     } catch (e2) {
       setError(e2.message);
     }
+    setAdding(false);
   }
-
-  function addSwatch() {
-    const label = cmykLabel(cmyk.c, cmyk.m, cmyk.y, cmyk.k);
-    setP({ ...p, colours: [...p.colours, { type: 'swatch', value: swatch, cmyk: label }] });
-  }
-  const setC = (k) => (e) => setCmyk({ ...cmyk, [k]: e.target.value.replace(/[^0-9]/g, '').slice(0, 3) });
+  const newPhotos = p.colours.some((c) => c.type === 'photo' && c.img);
+  const oldBoxes = p.colours.some((c) => c.type !== 'photo' || !c.img);
 
   function removeColour(i) {
     setP({ ...p, colours: p.colours.filter((_, j) => j !== i) });
@@ -102,6 +92,9 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
     e.preventDefault();
     setError('');
     if (!p.art_no.trim()) return setError('Enter the Name / Art Number');
+    if (adding) return setError('Please wait, the colour photos are still being prepared');
+    const unnamed = p.colours.findIndex((c) => c.type === 'photo' && c.img && !String(c.name || '').trim());
+    if (unnamed >= 0) return setError(`Enter the colour name for colour photo ${unnamed + 1}`);
     const ticked = SIZES.filter((s) => p.sizes[s] !== undefined);
     const sets = setsToSave(sv);
     if (!ticked.length && !sets.length) return setError('Tick at least one size or fill a Custom set');
@@ -117,7 +110,6 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
         id: p.id,
         art_no: p.art_no,
         category_id: p.category_id || null,
-        photo: p.photo,
         colours: p.colours,
         use_wsp: p.use_wsp,
         use_mrp: p.use_mrp,
@@ -145,15 +137,6 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
         <h2>{p.id ? 'Edit product' : 'Add product'}</h2>
         {error && <div className="error">{error}</div>}
 
-        <div style={{ fontSize: 14, fontWeight: 600 }}>Main product image</div>
-        <div className="photo-pick">
-          {preview ? <img src={preview} alt="" /> : <div className="ph">No image</div>}
-          <div>
-            <input type="file" accept="image/*" onChange={pickPhoto} />
-            <div className="muted" style={{ marginTop: 6 }}>Take a photo or choose from gallery</div>
-          </div>
-        </div>
-
         <label className="field">Name / Art Number <span className="req">*</span>
           <input type="text" value={p.art_no} onChange={(e) => setP({ ...p, art_no: e.target.value })} />
         </label>
@@ -165,36 +148,33 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
           </select>
         </label>
 
-        <div style={{ fontSize: 14, fontWeight: 600 }}>Colour options</div>
+        <div style={{ fontSize: 14, fontWeight: 600 }}>Colour photos</div>
+        <p className="muted" style={{ margin: '2px 0 8px', fontSize: 13 }}>Upload one photo for each colour. The 1st photo shows first in the catalogue.</p>
+        {!newPhotos && p.photo_url && (
+          <div className="old-main">
+            <img src={p.photo_url} alt="" />
+            <span className="muted">Old main photo. It is replaced by the 1st colour photo when you add colour photos.</span>
+          </div>
+        )}
         <div className="colour-edit">
-          {p.colours.length === 0 && <span className="muted">No colours added</span>}
+          {p.colours.length === 0 && <span className="muted">No colour photos yet</span>}
           {p.colours.map((c, i) => (
             <div className="colour-name-row" key={i}>
-              <ColourBox c={c} />
+              {c.type === 'photo' && c.img ? <img className="colour-thumb" src={c.img} alt="" /> : <ColourBox c={c} />}
               <span className="colour-name-wrap">
                 <input type="text" value={c.name || ''} maxLength={30} placeholder="Colour name (e.g. Navy Blue)"
                   onChange={(e) => setP({ ...p, colours: p.colours.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
-                {c.cmyk && <span className="muted cmyk-code">{c.cmyk}</span>}
+                {!(c.type === 'photo' && c.img) && <span className="muted cmyk-code">Old colour box{newPhotos ? ' (removed when saved)' : ''}</span>}
               </span>
               <button type="button" className="slab-x" onClick={() => removeColour(i)} aria-label="Remove colour">×</button>
             </div>
           ))}
         </div>
         <div className="colour-add">
-          <span className="btn small mint file-btn">+ Colour photo
-            <input type="file" accept="image/*" onChange={addColourPhoto} />
+          <span className={'btn small mint file-btn' + (adding ? ' disabled' : '')}>{adding ? 'Preparing photo…' : '+ Add colour photo'}
+            <input type="file" accept="image/*" multiple onChange={addColourPhoto} disabled={adding} />
           </span>
-          <span className="cmyk-pick">
-            {['c', 'm', 'y', 'k'].map((k) => (
-              <label key={k}>{k.toUpperCase()}
-                <input type="number" inputMode="numeric" min="0" max="100" value={cmyk[k]} onChange={setC(k)} />
-              </label>
-            ))}
-            <label title="Pick a colour">Pick
-              <input type="color" className="cmyk-colour" value={swatch} onChange={(e) => setCmyk(hexToCmyk(e.target.value))} />
-            </label>
-            <button type="button" className="btn small mint" onClick={addSwatch}>+ Swatch</button>
-          </span>
+          {oldBoxes && !newPhotos && <span className="muted" style={{ fontSize: 13 }}>Old colour boxes keep working until you add colour photos.</span>}
         </div>
 
         <div style={{ fontSize: 14, fontWeight: 600 }}>Price</div>
@@ -316,7 +296,7 @@ function CategoriesTab({ slug, categories, products, call, onSetsSaved }) {
 }
 
 // ---------------- Products tab ----------------
-function ProductsTab({ categories, products: allProducts, call, onEdit, onAdd }) {
+function ProductsTab({ categories, products: allProducts, call, onEdit, onAdd, logoReady }) {
   const [query, setQuery] = useState('');
   const products = allProducts.filter((p) => matchArt(p, query));
   const groups = categories.map((c) => ({ id: c.id, name: c.name, items: products.filter((p) => p.category_id === c.id) }));
@@ -346,6 +326,13 @@ function ProductsTab({ categories, products: allProducts, call, onEdit, onAdd })
                   <span className="track" />
                   In stock
                 </label>
+                {logoReady && (
+                  <label className="switch">
+                    <input type="checkbox" checked={p.show_logo !== false} onChange={(e) => call({ action: 'toggleLogo', id: p.id, show_logo: e.target.checked })} />
+                    <span className="track" />
+                    Logo on image
+                  </label>
+                )}
                 <div className="row">
                   <button className="btn small blue" onClick={() => onEdit(p)} style={{ flex: 1 }}>Edit</button>
                   <button className="btn small blush" onClick={() => remove(p)} style={{ flex: 1 }}>Delete</button>
@@ -408,6 +395,20 @@ export default function ManagePage() {
   }
 
   async function saveProduct(product) {
+    // sharp Preview copies go up one by one first (each is too big to send together)
+    const up = async (img) => {
+      if (typeof img !== 'string' || !img.startsWith('data:')) return img;
+      try { return (await api('/api/business', { action: 'uploadBig', slug, image: img })).url; } catch (e) { return undefined; }
+    };
+    const colours = [];
+    for (const c of product.colours || []) {
+      if (c.type === 'photo' && typeof c.img === 'string' && c.img.startsWith('data:')) {
+        // the catalogue photo must upload; the sharp copy is optional
+        const img = (await api('/api/business', { action: 'uploadBig', slug, image: c.img })).url;
+        colours.push({ ...c, img, big: await up(c.big) });
+      } else colours.push(c.type === 'photo' ? { ...c, big: await up(c.big) } : c);
+    }
+    product = { ...product, colours };
     const d = await api('/api/business', { action: 'saveProduct', slug, product });
     setCategories(d.categories);
     setProducts(d.products);
@@ -499,20 +500,31 @@ export default function ManagePage() {
             <button className={'tab' + (tab === 'categories' ? ' active' : '')} onClick={() => setTab('categories')}>Categories ({categories.length})</button>
             <button className={'tab' + (tab === 'sizes' ? ' active' : '')} onClick={() => setTab('sizes')}>Sizes</button>
             <button className={'tab' + (tab === 'gst' ? ' active' : '')} onClick={() => setTab('gst')}>GST slabs</button>
+            <button className={'tab' + (tab === 'orders' ? ' active' : '')} onClick={() => setTab('orders')}>Orders</button>
+            <button className={'tab' + (tab === 'agents' ? ' active' : '')} onClick={() => setTab('agents')}>Agents</button>
           </>
         )}
+        <button className={'tab' + (tab === 'logo' ? ' active' : '')} onClick={() => setTab('logo')}>Logo</button>
       </div>
 
       {error && <div className="error">{error}</div>}
 
-      {tab === 'products' || !isAdmin ? (
-        <ProductsTab categories={categories} products={products} call={call} onEdit={openEdit} onAdd={() => setEditing(blankProduct(brandCustomSets(biz)))} />
+      {tab === 'products' || (!isAdmin && tab !== 'logo') ? (
+        <ProductsTab categories={categories} products={products} call={call} onEdit={openEdit} onAdd={() => setEditing(blankProduct(brandCustomSets(biz)))}
+          logoReady={!!(biz.overlay && biz.overlay.on && biz.overlay.url)} />
       ) : tab === 'categories' ? (
         <CategoriesTab slug={slug} categories={categories} products={products} call={call}
           onSetsSaved={(d) => { setCategories(d.categories); setProducts(d.products); }} />
       ) : tab === 'sizes' ? (
         <SizeLists slug={slug} groups={brandSizeGroups(biz)} customSets={brandCustomSets(biz)} products={products}
           onSaved={(size_groups, prods) => { setBiz({ ...biz, size_groups }); if (prods) setProducts(prods); }} />
+      ) : tab === 'agents' ? (
+        <AgentsTab slug={slug} />
+      ) : tab === 'orders' ? (
+        <OrdersTab slug={slug} brandName={biz.name} gstSlabs={biz.gst_slabs} />
+      ) : tab === 'logo' ? (
+        <LogoTab slug={slug} overlay={biz.overlay} sampleImage={(products.find((x) => x.photo_url) || {}).photo_url || null}
+          onSaved={(overlay) => setBiz({ ...biz, overlay })} />
       ) : (
         <GstSlabs slug={slug} slabs={biz.gst_slabs} onSaved={(gst_slabs) => setBiz({ ...biz, gst_slabs })} />
       )}
@@ -520,8 +532,6 @@ export default function ManagePage() {
       {editing && (
         <ProductForm initial={editing} categories={categories} sizeGroups={brandSizeGroups(biz)} albumSets={brandCustomSets(biz)} onCancel={() => setEditing(null)} onSave={saveProduct} />
       )}
-
-      <div className="footer">Powered by TechIngen Solutions</div>
     </main>
   );
 }

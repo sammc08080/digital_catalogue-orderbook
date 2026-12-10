@@ -2,9 +2,9 @@ import { rupees } from '../lib/client';
 import { sizeWsp, sizeMrp, sizePcs } from '../lib/sizes';
 
 // colour box with its name underneath (when it has one)
-export function NamedColour({ c, selected, onClick, disabled }) {
+export function NamedColour({ c, selected, onClick, disabled, showing }) {
   return (
-    <span className="colour-item">
+    <span className={'colour-item' + (showing ? ' showing' : '')}>
       <ColourBox c={c} selected={selected} onClick={onClick} disabled={disabled} />
       {c.name && <span className="colour-label">{c.name}</span>}
     </span>

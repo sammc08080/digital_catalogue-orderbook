@@ -8,6 +8,9 @@ export default function SetEditor({ value, onChange, showWsp = true, showMrp = t
   const setRow = (j, key, val) => onChange({ ...v, rows: v.rows.map((r, m) => (m === j ? { ...r, [key]: val } : r)) });
   const add = () => onChange({ ...v, rows: [...v.rows, emptyRow()] });
   const remove = (j) => onChange({ ...v, rows: v.rows.filter((_, m) => m !== j) });
+  // product form: with Base empty, each set gets its own WSP box (defaults keep the ± pattern)
+  const baseSet = String(v.base == null ? '' : v.base).trim() !== '';
+  const usePattern = v.useBase && (baseHint || baseSet);
   const stop = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); } };
 
   return (
@@ -32,6 +35,11 @@ export default function SetEditor({ value, onChange, showWsp = true, showMrp = t
           Leave Base empty to type it on each product; the ± pattern will still apply.
         </p>
       )}
+      {!baseHint && v.useBase && !baseSet && (
+        <p className="muted" style={{ margin: '0 0 6px', fontSize: 12 }}>
+          Base is optional: leave it empty to type the WSP for each set, or enter a Base to use the ± ₹ pattern.
+        </p>
+      )}
       {v.rows.map((r, j) => {
         const w = rowWsp(v, r);
         return (
@@ -41,7 +49,7 @@ export default function SetEditor({ value, onChange, showWsp = true, showMrp = t
               onChange={(e) => setRow(j, 'size', e.target.value)} />
             <input type="number" inputMode="numeric" min="1" step="1" className="pcs" placeholder="Pcs" title="Pieces in this set"
               data-noenter="1" onKeyDown={stop} value={r.pcs} onChange={(e) => setRow(j, 'pcs', e.target.value)} />
-            {showWsp && (v.useBase ? (
+            {showWsp && (usePattern ? (
               <>
                 <input type="number" inputMode="decimal" step="0.01" className="price" placeholder="± ₹" title="Plus / minus from base (e.g. -30 or 60)"
                   data-noenter="1" onKeyDown={stop} value={r.off} onChange={(e) => setRow(j, 'off', e.target.value)} />

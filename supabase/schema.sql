@@ -74,6 +74,37 @@ alter table cob_businesses add column if not exists gst_number text;
 -- Update 7 (default Custom sets per category)
 alter table cob_categories add column if not exists default_sets jsonb not null default '[]'::jsonb;
 
+-- Update 8 (logo on product images)
+alter table cob_businesses add column if not exists overlay jsonb;
+
+-- Update 9 (v20): logo on/off per product image
+alter table cob_products add column if not exists show_logo boolean not null default true;
+
+-- Update 10 (v21): every order sent from the catalogue is saved here (Orders tab + Excel)
+create table if not exists cob_orders (
+  id uuid primary key default gen_random_uuid(),
+  business_id uuid not null references cob_businesses(id) on delete cascade,
+  ref text not null,
+  store_name text not null,
+  contact_person text,
+  contact_number text not null,
+  gst_number text,
+  address text,
+  note text,
+  pieces integer not null default 0,
+  total numeric,
+  items jsonb not null default '[]'::jsonb,
+  status text not null default 'pending',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (business_id, ref)
+);
+create index if not exists cob_orders_business_idx on cob_orders(business_id, created_at desc);
+alter table cob_orders enable row level security;
+
+-- Update 11 (v1.0.24): saved copy of each order's Report PDF
+alter table cob_orders add column if not exists pdf_url text;
+
 create index if not exists cob_categories_business_idx on cob_categories(business_id);
 create index if not exists cob_products_business_idx on cob_products(business_id);
 
@@ -86,3 +117,30 @@ alter table cob_products enable row level security;
 insert into storage.buckets (id, name, public)
 values ('cob-images', 'cob-images', true)
 on conflict (id) do nothing;
+
+-- Update 12 (v1.0.26): booking agents with their own 4-digit PIN, locked catalogue, sharp preview photos
+create table if not exists cob_agents (
+  id uuid primary key default gen_random_uuid(),
+  business_id uuid not null references cob_businesses(id) on delete cascade,
+  name text not null,
+  area text,
+  contact_number text,
+  pin text not null,
+  created_at timestamptz not null default now(),
+  unique (business_id, pin)
+);
+alter table cob_agents enable row level security;
+
+-- wrong agent PIN tries (5 wrong tries = wait 10 minutes)
+create table if not exists cob_pin_tries (
+  key text primary key,
+  fails integer not null default 0,
+  first_at timestamptz not null default now()
+);
+alter table cob_pin_tries enable row level security;
+
+alter table cob_orders add column if not exists agent_name text;
+alter table cob_orders add column if not exists agent_area text;
+alter table cob_orders add column if not exists agent_number text;
+
+alter table cob_products add column if not exists photo_big_url text;

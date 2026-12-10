@@ -1,14 +1,26 @@
 import {
   db, json, fail, isAdmin, isOwner, ownerToken, ownerCookieName, cookieOpts,
   checkPassword, uploadDataUrl, removeByUrl, cleanSizes, cleanSizeGroups,
-  companyFromReq, brandRow, checkPin, hashPassword, cleanSets, applySetChanges, cleanPcs, cleanBase,
+  companyFromReq, brandRow, checkPin, hashPassword, cleanSets, applySetChanges, cleanPcs, cleanBase, cleanOverlay,
+  agentCookieName, agentToken, agentFromReq, agentCookieOpts, pinBlocked, pinFailed, pinCleared, newAgentPin, isOurFile,
 } from '../../../lib/server';
 import { brandSizes } from '../../../lib/sizes';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const PUBLIC_FIELDS = 'id, slug, name, logo_url, contact_person, contact_number, address, whatsapp, instagram, facebook, youtube, about_brand, about_company, gst_number, gst_slabs, size_groups';
+const PUBLIC_FIELDS = 'id, slug, name, logo_url, contact_person, contact_number, address, whatsapp, instagram, facebook, youtube, about_brand, about_company, gst_number, gst_slabs, size_groups, overlay';
+
+const PRODUCT_FIELDS = 'id, category_id, art_no, photo_url, photo_big_url, colours, price_type, use_wsp, use_mrp, sizes, in_stock, show_logo, created_at';
+
+// who is opening the customer catalogue: the brand's admin / master admin ("Company"), an agent, or nobody
+async function viewerOf(req, biz) {
+  if (isAdmin(req)) return { name: 'Company', company: true };
+  const co = await companyFromReq(req);
+  if (co && biz.admin_id === co.id) return { name: 'Company', company: true };
+  const a = await agentFromReq(req, biz);
+  return a ? { name: a.name, area: a.area || '', phone: a.contact_number || '' } : null;
+}
 
 async function loadBusiness(slug) {
   if (!slug) return null;
@@ -30,7 +42,7 @@ async function loadCatalogue(bizId) {
   const [cats, prods] = await Promise.all([
     db().from('cob_categories').select('id, name, sort, default_sets').eq('business_id', bizId)
       .order('sort', { ascending: true }).order('created_at', { ascending: true }),
-    db().from('cob_products').select('id, category_id, art_no, photo_url, colours, price_type, use_wsp, use_mrp, sizes, in_stock, created_at')
+    db().from('cob_products').select(PRODUCT_FIELDS)
       .eq('business_id', bizId).order('created_at', { ascending: false }),
   ]);
   if (cats.error) throw cats.error;
@@ -38,14 +50,36 @@ async function loadCatalogue(bizId) {
   return { categories: cats.data || [], products: prods.data || [] };
 }
 
-// Public catalogue (the business's shareable link)
+// Customer catalogue (the shareable link). Locked: products are sent only after a valid agent PIN
+// (or when the brand's admin / master admin is logged in on this phone).
+// Loads one category at a time; ?q= searches art numbers in all categories.
 export async function GET(req) {
   try {
-    const slug = new URL(req.url).searchParams.get('slug');
-    const biz = await loadBusiness(slug);
+    const sp = new URL(req.url).searchParams;
+    const biz = await loadBusiness(sp.get('slug'));
     if (!biz) return fail('Business not found', 404);
-    const cat = await loadCatalogue(biz.id);
-    return json({ business: publicBiz(biz), ...cat });
+    const agent = await viewerOf(req, biz);
+    if (!agent) return json({ business: publicBiz(biz), locked: true });
+
+    const { data: categories, error: ce } = await db().from('cob_categories').select('id, name, sort, default_sets')
+      .eq('business_id', biz.id).order('sort', { ascending: true }).order('created_at', { ascending: true });
+    if (ce) throw ce;
+    const { count: others } = await db().from('cob_products').select('id', { count: 'exact', head: true })
+      .eq('business_id', biz.id).is('category_id', null);
+
+    let query = db().from('cob_products').select(PRODUCT_FIELDS).eq('business_id', biz.id);
+    let cat = null;
+    const q = String(sp.get('q') || '').trim().slice(0, 40);
+    if (q) {
+      query = query.ilike('art_no', '%' + q.replace(/[\\%_]/g, (m) => '\\' + m) + '%').limit(300);
+    } else if (categories.length) {
+      const want = sp.get('cat');
+      cat = want === 'others' && others ? 'others' : categories.some((c) => c.id === want) ? want : categories[0].id;
+      query = cat === 'others' ? query.is('category_id', null) : query.eq('category_id', cat);
+    }
+    const { data: products, error: pe } = await query.order('created_at', { ascending: false });
+    if (pe) throw pe;
+    return json({ business: publicBiz(biz), agent, categories: categories || [], others: categories.length ? others || 0 : 0, cat, q, products: products || [] });
   } catch (e) {
     return fail(e.message || 'Server error', 500);
   }
@@ -77,6 +111,74 @@ export async function POST(req) {
       return res;
     }
 
+    // ---------- Agent PIN on the customer catalogue ----------
+    if (action === 'agentLogin') {
+      const wait = await pinBlocked(req, biz);
+      if (wait) return fail(`Too many wrong tries. Please wait ${wait} minute${wait > 1 ? 's' : ''}.`, 429);
+      const pin = String(body.pin || '').trim();
+      const { data: agent } = /^\d{4}$/.test(pin)
+        ? await db().from('cob_agents').select('id, pin').eq('business_id', biz.id).eq('pin', pin).maybeSingle()
+        : { data: null };
+      if (!agent) {
+        const left = await pinFailed(req, biz);
+        return fail(left > 0 ? `Wrong PIN. ${left} tr${left > 1 ? 'ies' : 'y'} left.` : 'Too many wrong tries. Please wait 10 minutes.', 401);
+      }
+      await pinCleared(req, biz);
+      const res = json({ ok: true });
+      res.cookies.set(agentCookieName(biz.slug), agentToken(agent, biz), agentCookieOpts);
+      return res;
+    }
+
+    if (action === 'agentLogout') {
+      const res = json({ ok: true });
+      res.cookies.set(agentCookieName(biz.slug), '', { ...agentCookieOpts, maxAge: 0 });
+      return res;
+    }
+
+    // Send order: the order is saved quietly, with the booking agent from this phone's PIN
+    if (action === 'placeOrder') {
+      const agent = await viewerOf(req, biz);
+      if (!agent) return fail('Please enter your PIN again', 401);
+      const o = body.order || {};
+      const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+      const ref = t(o.ref, 40);
+      if (!/^[a-z0-9-]{8,40}$/i.test(ref)) return fail('Bad order');
+      const store_name = t(o.store_name, 200);
+      const contact_number = t(o.contact_number, 40);
+      if (!store_name || !contact_number) return fail('Store name and contact number are required');
+      const num = (v) => (v == null || v === '' || !isFinite(Number(v)) ? null : Math.round(Number(v) * 100) / 100);
+      const items = (Array.isArray(o.items) ? o.items : []).slice(0, 500).map((r) => ({
+        art: t(r.art, 80), colour: t(r.colour, 60), size: t(r.size, 200),
+        qty: Math.max(0, parseInt(r.qty, 10) || 0), rate: num(r.rate), total: num(r.total),
+        amount: num(r.amount), gst_pct: num(r.gst_pct), gst: num(r.gst),
+      }));
+      if (!items.length) return fail('Empty order');
+      const row = {
+        business_id: biz.id, ref, store_name, contact_number,
+        contact_person: t(o.contact_person, 200) || null,
+        gst_number: t(o.gst_number, 30).toUpperCase() || null,
+        address: t(o.address, 1000) || null,
+        note: t(o.note, 1000) || null,
+        pieces: Math.max(0, parseInt(o.pieces, 10) || 0),
+        total: num(o.total),
+        items,
+        agent_name: agent.name,
+        agent_area: agent.area || null,
+        agent_number: agent.phone || null,
+        updated_at: new Date().toISOString(),
+      };
+      // a copy of the Report PDF (replaces the older copy when the same order is sent again)
+      if (typeof o.pdf === 'string' && o.pdf.startsWith('data:application/pdf;base64,')) {
+        const { data: old } = await db().from('cob_orders').select('pdf_url')
+          .eq('business_id', biz.id).eq('ref', ref).maybeSingle();
+        row.pdf_url = await uploadDataUrl(o.pdf, `orders/${biz.id}`);
+        if (old && old.pdf_url) await removeByUrl(old.pdf_url);
+      }
+      const { error } = await db().from('cob_orders').upsert(row, { onConflict: 'business_id,ref' });
+      if (error) throw error;
+      return json({ ok: true });
+    }
+
     // who is this? master admin > company admin that owns this brand > catalogue PIN
     const master = isAdmin(req);
     const company = master ? null : await companyFromReq(req);
@@ -100,8 +202,75 @@ export async function POST(req) {
     }
 
     // the 4-digit PIN only manages products
-    const PIN_ACTIONS = ['saveProduct', 'toggleStock', 'deleteProduct'];
+    const PIN_ACTIONS = ['saveProduct', 'uploadBig', 'toggleStock', 'toggleLogo', 'saveOverlay', 'deleteProduct'];
     if (!full && !PIN_ACTIONS.includes(action)) return fail('Only the admin can change this', 403);
+
+    // ---------- Catalogue settings > Agents ----------
+    const agentList = async () => {
+      const { data, error } = await db().from('cob_agents').select('id, name, area, contact_number, pin, created_at')
+        .eq('business_id', biz.id).order('created_at', { ascending: true });
+      if (error) throw error;
+      return json({ agents: data || [] });
+    };
+    if (action === 'listAgents') return agentList();
+
+    if (action === 'addAgent') {
+      const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+      const name = t(body.name, 80);
+      if (!name) return fail('Enter the agent name');
+      const contact = t(body.contact_number, 20);
+      if (!contact) return fail('Enter the contact number');
+      const { error } = await db().from('cob_agents').insert({
+        business_id: biz.id, name, area: t(body.area, 80) || null, contact_number: contact, pin: await newAgentPin(biz),
+      });
+      if (error) throw error;
+      return agentList();
+    }
+
+    if (action === 'newAgentPin') {
+      const { error } = await db().from('cob_agents').update({ pin: await newAgentPin(biz) })
+        .eq('id', body.id).eq('business_id', biz.id);
+      if (error) throw error;
+      return agentList();
+    }
+
+    if (action === 'removeAgent') {
+      const { error } = await db().from('cob_agents').delete().eq('id', body.id).eq('business_id', biz.id);
+      if (error) throw error;
+      return agentList();
+    }
+
+    // sharp copy of a product / colour photo, only opened by the Preview button
+    if (action === 'uploadBig') {
+      return json({ url: await uploadDataUrl(body.image, biz.id) });
+    }
+
+    // ---------- Catalogue settings > Orders ----------
+    if (action === 'listOrders') {
+      const { data, error } = await db().from('cob_orders')
+        .select('id, store_name, contact_person, contact_number, gst_number, address, note, pieces, total, items, status, pdf_url, agent_name, agent_area, agent_number, created_at, updated_at')
+        .eq('business_id', biz.id).order('created_at', { ascending: false }).limit(5000);
+      if (error) throw error;
+      return json({ orders: data || [] });
+    }
+
+    if (action === 'setOrderStatus') {
+      const status = ['done', 'cancelled'].includes(body.status) ? body.status : 'pending';
+      const { error } = await db().from('cob_orders').update({ status })
+        .eq('id', body.id).eq('business_id', biz.id);
+      if (error) throw error;
+      return json({ ok: true, status });
+    }
+
+    if (action === 'deleteOrder') {
+      const { data: o } = await db().from('cob_orders').select('pdf_url')
+        .eq('id', body.id).eq('business_id', biz.id).maybeSingle();
+      if (!o) return fail('Order not found');
+      const { error } = await db().from('cob_orders').delete().eq('id', body.id).eq('business_id', biz.id);
+      if (error) throw error;
+      if (o.pdf_url) await removeByUrl(o.pdf_url);
+      return json({ ok: true });
+    }
 
     // ---------- Brand page ----------
     if (action === 'updateBrand') {
@@ -126,6 +295,17 @@ export async function POST(req) {
       if (error) throw error;
       if (row.logo_url && biz.logo_url) await removeByUrl(biz.logo_url);
       return json({ ok: true });
+    }
+
+    // ---------- Catalogue settings > Logo (on product images) ----------
+    if (action === 'saveOverlay') {
+      const overlay = await cleanOverlay(body.overlay, 'logos');
+      if (!overlay) return fail('Nothing to save');
+      const oldUrl = biz.overlay && biz.overlay.url;
+      const { error } = await db().from('cob_businesses').update({ overlay }).eq('id', biz.id);
+      if (error) throw error;
+      if (oldUrl && oldUrl !== overlay.url) await removeByUrl(oldUrl);
+      return json({ ok: true, overlay });
     }
 
     // ---------- Categories ----------
@@ -173,7 +353,7 @@ export async function POST(req) {
 
       let existing = null;
       if (p.id) {
-        const { data } = await db().from('cob_products').select('id, photo_url, colours, sizes')
+        const { data } = await db().from('cob_products').select('id, photo_url, photo_big_url, colours, sizes')
           .eq('id', p.id).eq('business_id', biz.id).maybeSingle();
         if (!data) return fail('Product not found', 404);
         existing = data;
@@ -200,12 +380,17 @@ export async function POST(req) {
 
       // main photo
       let photo_url = existing ? existing.photo_url : null;
+      let photo_big_url = existing ? existing.photo_big_url : null;
       if (typeof p.photo === 'string' && p.photo.startsWith('data:')) {
         photo_url = await uploadDataUrl(p.photo, biz.id);
         if (existing && existing.photo_url) await removeByUrl(existing.photo_url);
+        if (existing && existing.photo_big_url) await removeByUrl(existing.photo_big_url);
+        photo_big_url = isOurFile(p.photo_big, biz.id) ? p.photo_big : null;
       } else if (p.photo === null && existing && existing.photo_url) {
         await removeByUrl(existing.photo_url);
+        if (existing.photo_big_url) await removeByUrl(existing.photo_big_url);
         photo_url = null;
+        photo_big_url = null;
       }
 
       // colour boxes: { type: 'photo', value: url }  or  { type: 'swatch', value: '#rrggbb' }
@@ -217,14 +402,37 @@ export async function POST(req) {
           const cmyk = /^C\d{1,3} M\d{1,3} Y\d{1,3} K\d{1,3}$/.test(String(c.cmyk || '')) ? c.cmyk : undefined;
           if (/^#[0-9a-fA-F]{6}$/.test(c.value)) colours.push({ type: 'swatch', value: c.value.toLowerCase(), name, ...(cmyk ? { cmyk } : {}) });
         } else if (c.type === 'photo') {
-          if (String(c.value).startsWith('data:')) colours.push({ type: 'photo', value: await uploadDataUrl(c.value, biz.id), name });
-          else if (/^https?:\/\//.test(c.value)) colours.push({ type: 'photo', value: c.value, name });
+          // colour photo: small thumbnail (value) + catalogue photo (img) + sharp Preview copy (big)
+          const extra = {};
+          if (isOurFile(c.img, biz.id)) extra.img = c.img;
+          if (isOurFile(c.big, biz.id)) extra.big = c.big;
+          if (String(c.value).startsWith('data:')) colours.push({ type: 'photo', value: await uploadDataUrl(c.value, biz.id), name, ...extra });
+          else if (/^https?:\/\//.test(c.value)) colours.push({ type: 'photo', value: c.value, name, ...extra });
         }
       }
+      // once a product has colour photos, they replace the old colour boxes and the old main photo:
+      // the 1st colour photo becomes the product photo
+      const firstPhoto = colours.find((c) => c.type === 'photo' && c.img);
+      if (firstPhoto) {
+        for (let i = colours.length - 1; i >= 0; i--) if (colours[i].type !== 'photo') colours.splice(i, 1);
+        photo_url = firstPhoto.img;
+        photo_big_url = firstPhoto.big || null;
+      } else if (existing && Array.isArray(existing.colours)) {
+        // all colour photos removed: drop the product photo that came from them
+        const oldImgs = new Set(existing.colours.flatMap((c) => [c && c.img, c && c.big]).filter(Boolean));
+        if (oldImgs.has(photo_url)) photo_url = null;
+        if (oldImgs.has(photo_big_url)) photo_big_url = null;
+      }
+      const keep = new Set(colours.flatMap((c) => [c.value, c.img, c.big]).filter(Boolean));
+      if (existing) {
+        if (existing.photo_url && existing.photo_url !== photo_url && !keep.has(existing.photo_url)) await removeByUrl(existing.photo_url);
+        if (existing.photo_big_url && existing.photo_big_url !== photo_big_url && !keep.has(existing.photo_big_url)) await removeByUrl(existing.photo_big_url);
+      }
       if (existing && Array.isArray(existing.colours)) {
-        const keep = new Set(colours.map((c) => c.value));
         for (const old of existing.colours) {
           if (old && old.type === 'photo' && !keep.has(old.value)) await removeByUrl(old.value);
+          if (old && old.img && !keep.has(old.img)) await removeByUrl(old.img);
+          if (old && old.big && !keep.has(old.big)) await removeByUrl(old.big);
         }
       }
 
@@ -233,6 +441,7 @@ export async function POST(req) {
         category_id,
         art_no,
         photo_url,
+        photo_big_url,
         colours,
         use_wsp,
         use_mrp,
@@ -347,15 +556,25 @@ export async function POST(req) {
       return json(await loadCatalogue(biz.id));
     }
 
+    if (action === 'toggleLogo') {
+      const { error } = await db().from('cob_products').update({ show_logo: !!body.show_logo })
+        .eq('id', body.id).eq('business_id', biz.id);
+      if (error) throw error;
+      return json(await loadCatalogue(biz.id));
+    }
+
     if (action === 'deleteProduct') {
-      const { data: prod } = await db().from('cob_products').select('id, photo_url, colours')
+      const { data: prod } = await db().from('cob_products').select('id, photo_url, photo_big_url, colours')
         .eq('id', body.id).eq('business_id', biz.id).maybeSingle();
       if (!prod) return fail('Product not found', 404);
       const { error } = await db().from('cob_products').delete().eq('id', prod.id);
       if (error) throw error;
       await removeByUrl(prod.photo_url);
+      await removeByUrl(prod.photo_big_url);
       for (const c of Array.isArray(prod.colours) ? prod.colours : []) {
         if (c && c.type === 'photo') await removeByUrl(c.value);
+        if (c && c.img && c.img !== prod.photo_url) await removeByUrl(c.img);
+        if (c && c.big && c.big !== prod.photo_big_url) await removeByUrl(c.big);
       }
       return json(await loadCatalogue(biz.id));
     }

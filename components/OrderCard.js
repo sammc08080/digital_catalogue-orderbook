@@ -2,26 +2,52 @@
 
 import { NamedColour, SizeBox, productTitle } from './ProductCard';
 import { lineQty } from '../lib/order';
+import { useState } from 'react';
+import { OverlayLogo } from './OverlayEditor';
+import PhotoPreview, { previewPhotos } from './PhotoPreview';
 
 // Product in the main catalogue: tick the image box first, then colours, sizes and sets
-export default function OrderCard({ p, categories, sel, onChange }) {
+export default function OrderCard({ p, categories, sel, onChange, overlay }) {
   const s = sel || { on: false, colours: [], sizes: [], sets: '1' };
   const on = s.on && p.in_stock;
   const colours = p.colours || [];
   const q = lineQty(p, s);
+  const [preview, setPreview] = useState(false);
+  const photos = previewPhotos(p);
+  // the colour shown in the big image: the 1st colour by default, selected or not
+  const [shown, setShown] = useState(0);
+  const sc = colours[shown];
+  const bigSrc = (sc && sc.type === 'photo' && sc.img) || p.photo_url || (sc && sc.type === 'photo' ? sc.value : null);
+  const startAt = Math.max(0, photos.findIndex((x) => x.colour === shown));
 
   const toggle = (key, val) => {
     const list = s[key].includes(val) ? s[key].filter((x) => x !== val) : [...s[key], val];
     onChange({ ...s, [key]: list });
   };
 
+  // tap a colour: show it big and select it (tap again to unselect); also ticks the product
+  function tapColour(i) {
+    if (!p.in_stock) return;
+    setShown(i);
+    if (!on) return onChange({ ...s, on: true, colours: [i] });
+    toggle('colours', i);
+  }
+
   return (
     <div className={'product' + (p.in_stock ? '' : ' out') + (on ? ' picked' : '')}>
       <div className="photo-wrap" onClick={() => p.in_stock && onChange({ ...s, on: !s.on })}>
-        {p.photo_url ? <img className="photo" src={p.photo_url} alt={p.art_no} loading="lazy" />
+        {bigSrc ? <img className="photo" src={bigSrc} alt={p.art_no + (sc && sc.name ? ' ' + sc.name : '')} loading="lazy" />
           : <div className="photo-ph">No image</div>}
+        {p.show_logo !== false && <OverlayLogo o={overlay} />}
         <span className={'pick-box' + (on ? ' on' : '')}>{on ? '✓' : ''}</span>
       </div>
+      {photos.length > 0 && (
+        <button type="button" className="preview-btn" onClick={() => setPreview(true)}>Preview</button>
+      )}
+      {preview && (
+        <PhotoPreview title={productTitle(p, categories)} photos={photos} start={startAt} overlay={overlay}
+          showLogo={p.show_logo !== false} onClose={() => setPreview(false)} />
+      )}
       <div className="body">
         <div className="art">{productTitle(p, categories)}</div>
         {!p.in_stock && <div><span className="badge-out">Out of stock</span></div>}
@@ -32,7 +58,8 @@ export default function OrderCard({ p, categories, sel, onChange }) {
               <div className="opt-label">Colour</div>
               <div className="box-row">
                 {colours.map((c, i) => (
-                  <NamedColour key={i} c={c} disabled={!on} selected={on && s.colours.includes(i)} onClick={() => toggle('colours', i)} />
+                  <NamedColour key={i} c={c} disabled={!p.in_stock} selected={on && s.colours.includes(i)} showing={i === shown}
+                    onClick={() => tapColour(i)} />
                 ))}
               </div>
             </>
