@@ -11,6 +11,8 @@ export default function AdminsPanel({ admins, businesses, reload, setError }) {
   const [msg, setMsg] = useState('');
   const [resetId, setResetId] = useState(null);
   const [newPw, setNewPw] = useState('');
+  const [renameId, setRenameId] = useState(null);
+  const [newName, setNewName] = useState('');
 
   async function create(e) {
     e.preventDefault();
@@ -37,6 +39,20 @@ export default function AdminsPanel({ admins, businesses, reload, setError }) {
       setMsg(`Password changed for "${a.company_name}".`);
       setResetId(null);
       setNewPw('');
+    } catch (e2) {
+      setError(e2.message);
+    }
+  }
+
+  async function rename(a) {
+    setError('');
+    setMsg('');
+    try {
+      await api('/api/admin', { action: 'renameAdmin', id: a.id, company_name: newName });
+      setMsg(`"${a.company_name}" renamed to "${newName.trim()}". They now log in at /company with the new name (same password).`);
+      setRenameId(null);
+      setNewName('');
+      await reload();
     } catch (e2) {
       setError(e2.message);
     }
@@ -74,6 +90,12 @@ export default function AdminsPanel({ admins, businesses, reload, setError }) {
           <div className="grow">
             <div style={{ fontWeight: 700 }}>{a.company_name}</div>
             <div className="muted">{businesses.filter((b) => b.admin_id === a.id).length} catalogue(s)</div>
+            {renameId === a.id && (
+              <div className="row" style={{ marginTop: 6, flexWrap: 'nowrap' }}>
+                <input type="text" placeholder="Company name" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ marginTop: 0 }} />
+                <button type="button" className="btn small mint" onClick={() => rename(a)}>Save</button>
+              </div>
+            )}
             {resetId === a.id && (
               <div className="row" style={{ marginTop: 6, flexWrap: 'nowrap' }}>
                 <input type="text" placeholder="New password" value={newPw} onChange={(e) => setNewPw(e.target.value)} style={{ marginTop: 0 }} />
@@ -81,7 +103,8 @@ export default function AdminsPanel({ admins, businesses, reload, setError }) {
               </div>
             )}
           </div>
-          <button type="button" className="btn small blue" onClick={() => { setResetId(resetId === a.id ? null : a.id); setNewPw(''); }}>Password</button>
+          <button type="button" className="btn small blue" onClick={() => { setRenameId(renameId === a.id ? null : a.id); setResetId(null); setNewName(a.company_name); }}>Rename</button>
+          <button type="button" className="btn small blue" onClick={() => { setResetId(resetId === a.id ? null : a.id); setRenameId(null); setNewPw(''); }}>Password</button>
           <button type="button" className="btn small blush" onClick={() => remove(a)}>Remove</button>
         </div>
       ))}
