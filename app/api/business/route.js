@@ -371,11 +371,11 @@ export async function POST(req) {
       for (const c of Array.isArray(p.custom) ? p.custom.slice(0, 50) : []) {
         const name = String((c && c.size) || '').trim();
         if (!name) continue;
-        if (name.length > 30) return fail(`"${name}" is too long (max 30 letters)`);
+        if (name.length > 60) return fail(`"${name}" is too long (max 60 letters)`);
         if (seen.has(name.toUpperCase())) return fail(`"${name}" is listed twice`);
         seen.add(name.toUpperCase());
-        const rates = cleanRates(c.rates, name, use_wsp);
-        if (rates) { sizes.push({ size: name, custom: true, ...rateSetFields(rates) }); continue; }
+        const rates = cleanRates(c.rates, name, use_wsp, c.rel ? c.base : null);
+        if (rates) { sizes.push({ size: name, custom: true, ...rateSetFields(rates, c.base, c.rel) }); continue; }
         const one = cleanSizes([{ size: name, wsp: c.wsp, mrp: c.mrp }], use_wsp, use_mrp, [name])[0];
         sizes.push({ ...one, custom: true, pcs: cleanPcs(c.pcs, name), ...cleanBase(c) });
       }
@@ -520,11 +520,16 @@ export async function POST(req) {
               // a size the defaults leave without WSP keeps this product's own rate for it
               const same = mine.find((z) => String(z.size).toUpperCase() === String(d.size).toUpperCase());
               const own = (z) => (same && Array.isArray(same.rates) ? same.rates.find((r) => String(r.size).toUpperCase() === String(z).toUpperCase()) : null);
+              // Base ± ₹ defaults: the product keeps its own Base
+              const ownBase = (mine.find((z) => z.base != null) || {}).base ?? null;
+              const base = d.base != null ? d.base : ownBase;
               const rates = d.rates.map((r) => {
                 const o = own(r.size);
-                return { size: r.size, wsp: r.wsp != null ? r.wsp : (o ? o.wsp : null), mrp: r.mrp != null ? r.mrp : (o ? o.mrp : null) };
+                const wsp = d.rel && base != null && r.off != null ? Math.round((Number(base) + Number(r.off)) * 100) / 100
+                  : r.wsp != null ? r.wsp : (o ? o.wsp : null);
+                return { size: r.size, wsp, mrp: r.mrp != null ? r.mrp : (o ? o.mrp : null), off: r.off ?? null };
               });
-              return { size: d.size, custom: true, ...rateSetFields(rates) };
+              return { size: d.size, custom: true, ...rateSetFields(rates, base, d.rel) };
             }
             const rel = !!d.rel || d.base != null;
             const base = d.base != null ? Number(d.base) : (rel ? ownBase : null);

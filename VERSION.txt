@@ -1,3 +1,5 @@
-v1.0.29 - FULL project (everything from v15 to v1.0.29)
-SQL: already run (safe to run supabase/schema.sql again).
-Upload ALL files and folders exactly as they are in this folder.
+v1.0.33 - FULL project (everything up to v1.0.33)
+NO SQL needed.
+- v1.0.30/31: Custom sets only, size rates (Size / WSP / MRP), one Show MRP tick for the whole order
+- v1.0.32: Base rate back (Base WSP + +/- Rs. per size), set names up to 60 letters
+- v1.0.33: MRP percent for the whole catalogue (Sizes tab): percent on WSP, round to Rs. (next multiple / ending digit), typed MRP or percent wins

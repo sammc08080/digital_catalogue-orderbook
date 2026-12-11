@@ -488,3 +488,5 @@ body:has(.cat-version) .app-footer { display: none; }
 .op-mrp { font-size: 13px; color: var(--brown); }
 .mrp-tick { display: inline-flex; margin: 0 0 10px; }
 .old-sets { margin: 4px 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.mrp-settings { border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 4px 0 14px; display: flex; flex-direction: column; gap: 4px; }
+.mrp-settings .base-row input { max-width: 140px; margin: 0; }

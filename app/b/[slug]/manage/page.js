@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { api, compressImage, compressBig } from '../../../../lib/client';
-import { brandSizeGroups, brandCustomSets, sizeWsp, sizeMrp, sizeParts } from '../../../../lib/sizes';
+import { brandSizeGroups, brandCustomSets, brandMrpRule, sizeWsp, sizeMrp, sizeParts } from '../../../../lib/sizes';
 import SizeLists from '../../../../components/SizeLists';
 import ProductCard, { ColourBox } from '../../../../components/ProductCard';
 import SearchBar, { matchArt } from '../../../../components/SearchBar';
@@ -78,10 +78,12 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
     const cat = categories.find((c) => c.id === category_id);
     const defs = cat && Array.isArray(cat.default_sets) && cat.default_sets.length ? cat.default_sets : (albumSets || []);
     const next = setsToEditor(defs);
+    // keep the Base already typed on this product
+    if (next.useBase && p.sets && p.sets.base !== '') next.base = p.sets.base;
     setP({ ...p, category_id, sets: next });
   }
 
-  const sets0 = p.sets || [];
+  const sets0 = p.sets || { useBase: false, base: '', sets: [] };
 
   async function save(e) {
     e.preventDefault();
@@ -91,9 +93,9 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
     const unnamed = p.colours.findIndex((c) => c.type === 'photo' && c.img && !String(c.name || '').trim());
     if (unnamed >= 0) return setError(`Enter the colour name for colour photo ${unnamed + 1}`);
     const ticked = SIZES.filter((s) => p.sizes[s] !== undefined);
-    const problem = checkRateSets(sets0, p.use_wsp);
+    const problem = checkRateSets(sets0, p.use_wsp, false);
     if (problem) return setError(problem);
-    const sets = setsFromEditor(sets0);
+    const sets = setsFromEditor(sets0, false);
     const keepOld = (p.oldSets || []).filter((x) => x.keep);
     if (!ticked.length && !sets.length && !keepOld.length) return setError('Add at least one Custom set');
     setBusy(true);
@@ -519,7 +521,7 @@ export default function ManagePage() {
         <CategoriesTab slug={slug} categories={categories} products={products} call={call}
           onSetsSaved={(d) => { setCategories(d.categories); setProducts(d.products); }} />
       ) : tab === 'sizes' ? (
-        <SizeLists slug={slug} groups={brandSizeGroups(biz)} customSets={brandCustomSets(biz)} products={products}
+        <SizeLists slug={slug} groups={brandSizeGroups(biz)} customSets={brandCustomSets(biz)} mrpRule={brandMrpRule(biz)} products={products}
           onSaved={(size_groups, prods) => { setBiz({ ...biz, size_groups }); if (prods) setProducts(prods); }} />
       ) : tab === 'agents' ? (
         <AgentsTab slug={slug} />

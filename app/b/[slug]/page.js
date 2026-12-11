@@ -10,6 +10,7 @@ import SearchBar from '../../../components/SearchBar';
 import { slabLines } from '../../../lib/gst';
 import { whatsappLink } from '../../../lib/social';
 import { APP_VERSION } from '../../../lib/version';
+import { brandMrpRule, applyMrpRule } from '../../../lib/sizes';
 import { api } from '../../../lib/client';
 import OrderPreview, { previewItems } from '../../../components/OrderPreview';
 
@@ -48,10 +49,13 @@ export default function MainCatalogue() {
     return d;
   }
 
+  const mrpRule = useRef(null);
+
   function addProducts(products) {
     setKnown((k) => {
       const n = { ...k };
-      for (const p of products) n[p.id] = p;
+      // MRPs worked out from the catalogue's MRP % (Sizes tab), if one is set
+      for (const p of products) n[p.id] = applyMrpRule(p, mrpRule.current);
       return n;
     });
     return products.map((p) => p.id);
@@ -62,6 +66,7 @@ export default function MainCatalogue() {
     setError('');
     try {
       const d = await fetchCat('');
+      mrpRule.current = brandMrpRule(d.business);
       setInfo({ business: d.business, agent: d.agent || null, categories: d.categories || [], others: d.others || 0, locked: !!d.locked });
       if (d.locked) return;
       const ids = addProducts(d.products || []);

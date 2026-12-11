@@ -16,13 +16,13 @@ export default function CategorySets({ slug, category, products, onSaved, onClos
   async function applyAll() {
     setError('');
     setMsg('');
-    const problem = checkRateSets(sv, false);
+    const problem = checkRateSets(sv, false, true);
     if (problem) return setError(problem);
     const n = products.filter((p) => p.category_id === category.id).length;
     if (!window.confirm(`Reset the Custom sets of all ${n} product(s) in "${category.name}" to these defaults (set names, sizes and rates)? A size left without WSP keeps the product's own rate.`)) return;
     setBusy(true);
     try {
-      await api('/api/business', { action: 'saveCategorySets', slug, id: category.id, sets: setsFromEditor(sv), changes: [] });
+      await api('/api/business', { action: 'saveCategorySets', slug, id: category.id, sets: setsFromEditor(sv, true), changes: [] });
       const d = await api('/api/business', { action: 'applyDefaults', slug, scope: 'category', id: category.id });
       const saved = (d.categories || []).find((c) => c.id === category.id);
       setSv(setsToEditor(saved ? saved.default_sets : []));
@@ -37,9 +37,9 @@ export default function CategorySets({ slug, category, products, onSaved, onClos
   async function save() {
     setError('');
     setMsg('');
-    const problem = checkRateSets(sv, false);
+    const problem = checkRateSets(sv, false, true);
     if (problem) return setError(problem);
-    const list = setsFromEditor(sv);
+    const list = setsFromEditor(sv, true);
     setBusy(true);
     try {
       const d = await api('/api/business', {
@@ -63,7 +63,7 @@ export default function CategorySets({ slug, category, products, onSaved, onClos
       </p>
       {error && <div className="error">{error}</div>}
       {msg && <div className="ok" style={{ wordBreak: 'normal' }}>{msg}</div>}
-      <RateSetEditor value={sv} onChange={(v) => { setMsg(''); setSv(v); }} wspOptional />
+      <RateSetEditor value={sv} onChange={(v) => { setMsg(''); setSv(v); }} defaults />
       <div className="row">
         <button type="button" className="btn" style={{ flex: 1 }} onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
         <button type="button" className="btn blue" style={{ flex: 1 }} onClick={onClose} disabled={busy}>Close</button>
