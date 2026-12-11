@@ -99,12 +99,8 @@ export async function POST(req) {
     const biz = await loadBusiness(body.slug);
     if (!biz) return fail('Business not found', 404);
 
-    if (action === 'login') {
-      if (!checkPassword(body.password || '', biz.password_hash)) return fail('Wrong PIN', 401);
-      const res = json({ ok: true });
-      res.cookies.set(ownerCookieName(biz.slug), ownerToken(biz), cookieOpts);
-      return res;
-    }
+    // the staff catalogue PIN is retired: Catalogue settings open with the Admin login only
+    if (action === 'login') return fail('Catalogue settings open with the Admin login only', 403);
 
     if (action === 'logout') {
       const res = json({ ok: true });
@@ -134,6 +130,16 @@ export async function POST(req) {
       const res = json({ ok: true });
       res.cookies.set(agentCookieName(biz.slug), '', { ...agentCookieOpts, maxAge: 0 });
       return res;
+    }
+
+    // Agents (and the brand's admin) turn stock on / off from the catalogue
+    if (action === 'agentStock') {
+      const agent = await viewerOf(req, biz);
+      if (!agent) return fail('Please enter your PIN again', 401);
+      const in_stock = !!body.in_stock;
+      const { error } = await db().from('cob_products').update({ in_stock }).eq('id', body.id).eq('business_id', biz.id);
+      if (error) throw error;
+      return json({ ok: true, in_stock });
     }
 
     // Send order: the order is saved quietly, with the booking agent from this phone's PIN
@@ -184,8 +190,7 @@ export async function POST(req) {
     const master = isAdmin(req);
     const company = master ? null : await companyFromReq(req);
     const role = master ? 'master'
-      : company && biz.admin_id === company.id ? 'admin'
-        : isOwner(req, biz) ? 'pin' : null;
+      : company && biz.admin_id === company.id ? 'admin' : null;
     if (!role) {
       return fail('Please log in', 401, { business: { name: biz.name, logo_url: biz.logo_url } });
     }
