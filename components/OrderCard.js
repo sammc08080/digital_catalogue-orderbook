@@ -30,17 +30,27 @@ export default function OrderCard({ p, categories, sel, onChange, overlay, showM
     onChange({ ...s, [key]: list });
   };
 
+  // ticking a product auto-selects whatever has only one option (1 colour, 1 size / set) and starts at 1 set
+  function tickOn(extra) {
+    const next = { ...s, on: true, ...extra };
+    const sizes = p.sizes || [];
+    if (colours.length === 1 && !next.colours.length) next.colours = [0];
+    if (sizes.length === 1 && !next.sizes.length) next.sizes = [sizes[0].size];
+    if (!String(next.sets || '').trim()) next.sets = '1';
+    return next;
+  }
+
   // tap a colour: show it big and select it (tap again to unselect); also ticks the product
   function tapColour(i) {
     if (!p.in_stock) return;
     setShown(i);
-    if (!on) return onChange({ ...s, on: true, colours: [i] });
+    if (!on) return onChange(tickOn({ colours: [i] }));
     toggle('colours', i);
   }
 
   return (
     <div className={'product' + (p.in_stock ? '' : ' out') + (on ? ' picked' : '')}>
-      <div className="photo-wrap" onClick={() => p.in_stock && onChange({ ...s, on: !s.on })}>
+      <div className="photo-wrap" onClick={() => p.in_stock && onChange(s.on ? { ...s, on: false } : tickOn({}))}>
         {bigSrc ? <img className="photo" src={bigSrc} alt={p.art_no + (sc && sc.name ? ' ' + sc.name : '')} loading="lazy" />
           : <div className="photo-ph">No image</div>}
         {p.show_logo !== false && <OverlayLogo o={overlay} />}
