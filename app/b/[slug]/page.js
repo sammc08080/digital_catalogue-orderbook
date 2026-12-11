@@ -24,6 +24,10 @@ export default function MainCatalogue() {
   const [loadingList, setLoadingList] = useState(false);
   const [error, setError] = useState('');
   const [customer, setCustomer] = useState(EMPTY_CUSTOMER);
+  // past buyers shown while typing store name / number
+  const [sugg, setSugg] = useState({ field: '', list: [] });
+  const lookupTimer = useRef(null);
+  const lookupSeq = useRef(0);
   const custRef = useRef(null);
   const [custError, setCustError] = useState('');
   const [cat, setCat] = useState(null);
@@ -241,6 +245,7 @@ export default function MainCatalogue() {
     setSaveState('');
     setSel({});
     setCustomer(EMPTY_CUSTOMER);
+    setSugg({ field: '', list: [] });
     setShareMsg('');
     setPdf((old) => { if (old && old.url) URL.revokeObjectURL(old.url); return null; });
     window.scrollTo(0, 0);
@@ -331,7 +336,41 @@ export default function MainCatalogue() {
 
   const setC = (k) => (e) => setCustomer({ ...customer, [k]: e.target.value });
 
-  const brandWa = whatsappLink(b.whatsapp);
+  // typing in Store name / Contact number looks up this agent's past buyers
+  const typeBuyer = (k) => (e) => {
+    const v = e.target.value;
+    setCustomer({ ...customer, [k]: v });
+    clearTimeout(lookupTimer.current);
+    const q = v.trim();
+    if (q.length < 2) { setSugg({ field: '', list: [] }); return; }
+    const seq = ++lookupSeq.current;
+    lookupTimer.current = setTimeout(async () => {
+      try {
+        const d = await api('/api/business', { action: 'buyerLookup', slug, q });
+        if (seq === lookupSeq.current) setSugg({ field: k, list: d.buyers || [] });
+      } catch (err) { /* suggestions are optional */ }
+    }, 300);
+  };
+  const pickBuyer = (bu) => {
+    lookupSeq.current++;
+    clearTimeout(lookupTimer.current);
+    setCustomer({ ...customer, name: bu.name, contact_person: bu.contact_person, phone: bu.phone, gst: bu.gst, address: bu.address });
+    setSugg({ field: '', list: [] });
+  };
+  const closeSugg = () => setTimeout(() => setSugg({ field: '', list: [] }), 200);
+  const buyerList = (k) => sugg.field === k && sugg.list.length > 0 && (
+    <div className="buyer-sugg">
+      {sugg.list.map((bu, i) => (
+        <button type="button" key={i} onMouseDown={(e) => e.preventDefault()} onClick={() => pickBuyer(bu)}>
+          <b>{bu.name}</b>
+          <span>{[bu.contact_person, bu.phone].filter(Boolean).join(' · ')}</span>
+        </button>
+      ))}
+    </div>
+  );
+
+  // orders go to the WhatsApp box on the Brand page; if empty, to the brand's Contact number
+  const brandWa = whatsappLink(b.whatsapp) || whatsappLink(b.contact_number);
 
   // One page: Brand Page first, then customer details, catalogue, and Send order at the end
   return (
@@ -350,13 +389,15 @@ export default function MainCatalogue() {
         <h3>Buyer details</h3>
         {custError && <div className="error">{custError}</div>}
         <label className="field">Store name <span className="req">*</span>
-          <input type="text" value={customer.name} onChange={setC('name')} />
+          <input type="text" value={customer.name} onChange={typeBuyer('name')} onBlur={closeSugg} autoComplete="off" />
+          {buyerList('name')}
         </label>
         <label className="field">Contact person
           <input type="text" value={customer.contact_person} onChange={setC('contact_person')} />
         </label>
         <label className="field">Contact number <span className="req">*</span>
-          <input type="tel" value={customer.phone} onChange={setC('phone')} />
+          <input type="tel" value={customer.phone} onChange={typeBuyer('phone')} onBlur={closeSugg} autoComplete="off" />
+          {buyerList('phone')}
         </label>
         <label className="field">GST number
           <input type="text" value={customer.gst} onChange={setC('gst')} style={{ textTransform: 'uppercase' }} />
