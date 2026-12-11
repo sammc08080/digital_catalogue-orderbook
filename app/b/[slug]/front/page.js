@@ -17,6 +17,7 @@ export default function BrandPageEditor() {
   const [saved, setSaved] = useState(false);
   const [role, setRole] = useState(null);
   const [admins, setAdmins] = useState(null);
+  const [link, setLink] = useState(slug);
 
   useEffect(() => {
     (async () => {
@@ -46,7 +47,17 @@ export default function BrandPageEditor() {
     try {
       const body = { action: 'updateBrand', slug, ...form, logo };
       if (role !== 'master') delete body.admin_id;
-      await api('/api/business', body);
+      const changeLink = link.trim() && link.trim() !== slug;
+      if (changeLink && !window.confirm('Change the catalogue link? Old links shared with agents and buyers will stop working, and agents enter their PIN once again.')) {
+        setBusy(false);
+        return;
+      }
+      if (changeLink) body.new_slug = link;
+      const d = await api('/api/business', body);
+      if (d.slug && d.slug !== slug) {
+        window.location.replace(`/b/${d.slug}/front`);
+        return;
+      }
       setForm({ ...form, password: '' });
       setSaved(true);
     } catch (e2) {
@@ -80,6 +91,14 @@ export default function BrandPageEditor() {
       <form className="card" onSubmit={save}>
         {error && <div className="error">{error}</div>}
         {saved && <div className="ok">Saved. <a href={`/b/${slug}`} target="_blank" rel="noreferrer">Open catalogue ↗</a></div>}
+        <label className="field">Catalogue link
+          <div className="row" style={{ flexWrap: 'nowrap', alignItems: 'center', gap: 4 }}>
+            <span className="muted">/b/</span>
+            <input type="text" value={link} autoCapitalize="none" autoCorrect="off" style={{ marginTop: 0 }}
+              onChange={(e) => setLink(e.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, '-'))} />
+          </div>
+          <span className="muted" style={{ fontSize: '0.8rem' }}>Only small letters, numbers and dashes. Changing it stops old links from working.</span>
+        </label>
         <BrandFields form={form} setForm={setForm} logo={logo} setLogo={setLogo} logoUrl={biz.logo_url} setError={setError} editing admins={admins} />
         <button className="btn full" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
       </form>
