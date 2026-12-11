@@ -3,7 +3,7 @@ import {
   checkPassword, uploadDataUrl, removeByUrl, cleanSizes, cleanSizeGroups,
   companyFromReq, brandRow, checkPin, hashPassword, cleanSets, applySetChanges, cleanPcs, cleanBase, cleanOverlay,
   agentCookieName, agentToken, agentFromReq, agentCookieOpts, pinBlocked, pinFailed, pinCleared, newAgentPin, isOurFile,
-  cleanRates, rateSetFields,
+  cleanRates, rateSetFields, slugify,
 } from '../../../lib/server';
 import { brandSizes } from '../../../lib/sizes';
 
@@ -140,6 +140,38 @@ export async function POST(req) {
       const { error } = await db().from('cob_products').update({ in_stock }).eq('id', body.id).eq('business_id', biz.id);
       if (error) throw error;
       return json({ ok: true, in_stock });
+    }
+
+    // Past buyers while typing store name / number: an agent sees only their own buyers, the admin sees all
+    if (action === 'buyerLookup') {
+      const agent = await viewerOf(req, biz);
+      if (!agent) return fail('Please enter your PIN again', 401);
+      const q = String(body.q || '').replace(/[%,()*\\]/g, ' ').trim().slice(0, 60);
+      if (q.length < 2) return json({ buyers: [] });
+      let query = db().from('cob_orders')
+        .select('store_name, contact_person, contact_number, gst_number, address, created_at')
+        .eq('business_id', biz.id)
+        .or(`store_name.ilike.%${q}%,contact_number.ilike.%${q}%`)
+        .order('created_at', { ascending: false }).limit(60);
+      if (!agent.company) {
+        query = query.eq('agent_name', agent.name);
+        if (agent.phone) query = query.eq('agent_number', agent.phone);
+      }
+      const { data, error } = await query;
+      if (error) throw error;
+      const seen = new Set();
+      const buyers = [];
+      for (const o of data || []) {
+        const key = `${(o.store_name || '').trim().toLowerCase()}|${(o.contact_number || '').replace(/\D/g, '')}`;
+        if (seen.has(key)) continue; // newest order of each buyer wins
+        seen.add(key);
+        buyers.push({
+          name: o.store_name || '', contact_person: o.contact_person || '', phone: o.contact_number || '',
+          gst: o.gst_number || '', address: o.address || '',
+        });
+        if (buyers.length >= 5) break;
+      }
+      return json({ buyers });
     }
 
     // Send order: the order is saved quietly, with the booking agent from this phone's PIN
@@ -297,10 +329,19 @@ export async function POST(req) {
         }
         row.admin_id = adminId;
       }
+      // catalogue link (/b/<link>) can be changed; it must not be used by another brand
+      if (typeof body.new_slug === 'string' && body.new_slug.trim()) {
+        const want = slugify(body.new_slug);
+        if (want !== biz.slug) {
+          const { data: taken } = await db().from('cob_businesses').select('id').eq('slug', want).maybeSingle();
+          if (taken) return fail(`The link /b/${want} is already used by another brand`);
+          row.slug = want;
+        }
+      }
       const { error } = await db().from('cob_businesses').update(row).eq('id', biz.id);
       if (error) throw error;
       if (row.logo_url && biz.logo_url) await removeByUrl(biz.logo_url);
-      return json({ ok: true });
+      return json({ ok: true, slug: row.slug || biz.slug });
     }
 
     // ---------- Catalogue settings > Logo (on product images) ----------
