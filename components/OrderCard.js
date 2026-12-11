@@ -9,7 +9,7 @@ import { sizeParts } from '../lib/sizes';
 import { rupees } from '../lib/client';
 
 // Product in the main catalogue: tick the image box first, then colours, sizes and sets
-export default function OrderCard({ p, categories, sel, onChange, overlay, showMrp }) {
+export default function OrderCard({ p, categories, sel, onChange, overlay, showMrp, onStock }) {
   const s = sel || { on: false, colours: [], sizes: [], sets: '1' };
   const on = s.on && p.in_stock;
   const colours = p.colours || [];
@@ -69,7 +69,14 @@ export default function OrderCard({ p, categories, sel, onChange, overlay, showM
             </tbody>
           </table>
         )}
-        {!p.in_stock && <div><span className="badge-out">Out of stock</span></div>}
+        {onStock && (
+          <label className="switch stock-switch">
+            <input type="checkbox" checked={!!p.in_stock} onChange={(e) => onStock(p, e.target.checked)} />
+            <span className="track" />
+            {p.in_stock ? 'In stock' : 'Out of stock'}
+          </label>
+        )}
+        {!p.in_stock && !onStock && <div><span className="badge-out">Out of stock</span></div>}
 
         <div className={'options' + (on ? '' : ' locked')}>
           {colours.length > 0 && (

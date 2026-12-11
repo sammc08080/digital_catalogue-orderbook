@@ -70,12 +70,6 @@ export default function BrandFields({ form, setForm, logo, setLogo, logoUrl, set
         <textarea value={form.about_company} onChange={set('about_company')} />
       </label>
 
-      <label className="field">
-        {editing ? 'New catalogue settings PIN (4 digits, leave blank to keep)' : <>Catalogue settings PIN (4 digits) <span className="req">*</span></>}
-        <input type="text" inputMode="numeric" maxLength={4} value={form.password}
-          onChange={(e) => setForm({ ...form, password: e.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="e.g. 4821" />
-      </label>
-
       {Array.isArray(admins) && (
         <label className="field">Company (Admin)
           <select value={form.admin_id || ''} onChange={set('admin_id')}>
