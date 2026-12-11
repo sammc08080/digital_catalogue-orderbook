@@ -108,6 +108,18 @@ export default function MainCatalogue() {
     setLoadingList(false);
   }
 
+  // agents (and the admin) turn a product's stock on / off for everyone
+  async function setStock(p, inStock) {
+    setKnown((k) => ({ ...k, [p.id]: { ...k[p.id], in_stock: inStock } }));
+    if (!inStock) setSel((s) => (s[p.id] ? { ...s, [p.id]: { ...s[p.id], on: false } } : s));
+    try {
+      await api('/api/business', { action: 'agentStock', slug, id: p.id, in_stock: inStock });
+    } catch (e) {
+      setKnown((k) => ({ ...k, [p.id]: { ...k[p.id], in_stock: !inStock } }));
+      setError(e.message);
+    }
+  }
+
   async function enterPin(e) {
     e.preventDefault();
     setPinError('');
@@ -379,6 +391,7 @@ export default function MainCatalogue() {
         <div className="grid">
           {shown.map((p) => (
             <OrderCard key={p.id} p={p} categories={data.categories} sel={sel[p.id]} overlay={b.overlay} showMrp={showMrp}
+                onStock={info.agent ? setStock : undefined}
               onChange={(s) => setSel({ ...sel, [p.id]: s })} />
           ))}
         </div>
