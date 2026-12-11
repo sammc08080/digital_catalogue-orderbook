@@ -83,6 +83,16 @@ export async function POST(req) {
       return json({ ok: true });
     }
 
+    if (action === 'renameAdmin') {
+      const company_name = String(body.company_name || '').trim().slice(0, 120);
+      if (!company_name) return fail('Enter the company name');
+      const { data: same } = await db().from('cob_admins').select('id').ilike('company_name', company_name.replace(/[%_\\]/g, '\\$&')).maybeSingle();
+      if (same && same.id !== body.id) return fail('An admin with this company name already exists');
+      const { error } = await db().from('cob_admins').update({ company_name }).eq('id', body.id);
+      if (error) throw error;
+      return json({ ok: true });
+    }
+
     if (action === 'deleteAdmin') {
       // their brands stay, and go back to the master admin
       const { error } = await db().from('cob_admins').delete().eq('id', body.id);
