@@ -90,8 +90,6 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
     setError('');
     if (!p.art_no.trim()) return setError('Enter the Name / Art Number');
     if (adding) return setError('Please wait, the colour photos are still being prepared');
-    const unnamed = p.colours.findIndex((c) => c.type === 'photo' && c.img && !String(c.name || '').trim());
-    if (unnamed >= 0) return setError(`Enter the colour name for colour photo ${unnamed + 1}`);
     const ticked = SIZES.filter((s) => p.sizes[s] !== undefined);
     const problem = checkRateSets(sets0, p.use_wsp, false);
     if (problem) return setError(problem);
@@ -104,7 +102,8 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
         id: p.id,
         art_no: p.art_no,
         category_id: p.category_id || null,
-        colours: p.colours,
+        // colour name is optional: an unnamed colour photo is saved as "Colour 1", "Colour 2"…
+        colours: p.colours.map((c, i) => (c.type === 'photo' && !String(c.name || '').trim() ? { ...c, name: `Colour ${i + 1}` } : c)),
         use_wsp: p.use_wsp,
         use_mrp: p.use_mrp,
         sizes: ticked.map((s) => ({
@@ -156,7 +155,7 @@ function ProductForm({ initial, categories, sizeGroups, albumSets, onCancel, onS
             <div className="colour-name-row" key={i}>
               {c.type === 'photo' && c.img ? <img className="colour-thumb" src={c.img} alt="" /> : <ColourBox c={c} />}
               <span className="colour-name-wrap">
-                <input type="text" value={c.name || ''} maxLength={30} placeholder="Colour name (e.g. Navy Blue)"
+                <input type="text" value={c.name || ''} maxLength={30} placeholder="Colour name (optional)"
                   onChange={(e) => setP({ ...p, colours: p.colours.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
                 {!(c.type === 'photo' && c.img) && <span className="muted cmyk-code">Old colour box{newPhotos ? ' (removed when saved)' : ''}</span>}
               </span>
@@ -465,18 +464,14 @@ export default function ManagePage() {
   if (state === 'login') {
     return (
       <main className="wrap" style={{ maxWidth: 420, paddingTop: 50 }}>
-        <form className="card center" onSubmit={login}>
+        <div className="card center">
           {biz && (biz.logo_url ? <img className="logo big" src={biz.logo_url} alt="" />
             : <span className="logo big logo-ph">{(biz.name || '?').charAt(0).toUpperCase()}</span>)}
           <h2 style={{ marginTop: 10 }}>{biz ? biz.name : 'Catalogue settings'}</h2>
-          <div className="muted" style={{ marginBottom: 12 }}>Catalogue settings</div>
-          {error && <div className="error">{error}</div>}
-          <label className="field" style={{ textAlign: 'left' }}>Catalogue settings PIN (4 digits)
-            <input type="password" inputMode="numeric" maxLength={4} value={password}
-              onChange={(e) => setPassword(e.target.value.replace(/\D/g, '').slice(0, 4))} autoFocus />
-          </label>
-          <button className="btn full" disabled={busy}>{busy ? 'Please wait…' : 'Log in'}</button>
-        </form>
+          <div className="muted" style={{ marginBottom: 12 }}>Catalogue settings open with the Admin login only.</div>
+          <a className="btn full" href="/company" style={{ marginBottom: 10 }}>Admin log in</a>
+          <a className="btn full blue" href="/admin">Master admin log in</a>
+        </div>
       </main>
     );
   }
